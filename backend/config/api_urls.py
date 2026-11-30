@@ -1,0 +1,91 @@
+from django.urls import include, path
+from rest_framework.routers import DefaultRouter
+
+from accounts import api as accounts
+from adminpanel import api as admin_api
+from applications import api as applications
+from companies import api as companies
+from internships import api as internships
+from interviews import api as interviews
+from notifications import api as notifications
+from students import api as students
+
+router = DefaultRouter(trailing_slash=True)
+router.include_root_view = False
+router.register("internships", internships.InternshipViewSet, basename="internship")
+router.register("company/internships", internships.ManageInternshipViewSet, basename="manage-internship")
+router.register("student/educations", students.EducationViewSet, basename="education")
+router.register("student/experiences", students.ExperienceViewSet, basename="experience")
+router.register("student/projects", students.ProjectViewSet, basename="project")
+router.register("student/certifications", students.CertificationViewSet, basename="certification")
+router.register("student/resumes", students.ResumeViewSet, basename="resume")
+router.register("applications", applications.StudentApplicationViewSet, basename="application")
+router.register("company/applications", applications.CompanyApplicationViewSet, basename="company-application")
+router.register("interviews", interviews.StudentInterviewViewSet, basename="interview")
+router.register("company/interviews", interviews.CompanyInterviewViewSet, basename="company-interview")
+router.register("notifications", notifications.NotificationViewSet, basename="notification")
+router.register("admin/categories", admin_api.CategoryAdminViewSet, basename="admin-category")
+
+auth_patterns = [
+    path("config/", accounts.auth_config),
+    path("register/", accounts.register),
+    path("verify-email/", accounts.verify_email),
+    path("resend-verification/", accounts.resend_verification),
+    path("login/", accounts.login),
+    path("refresh/", accounts.refresh),
+    path("logout/", accounts.logout),
+    path("google/", accounts.google_login),
+    path("otp/request/", accounts.otp_request),
+    path("otp/verify/", accounts.otp_verify),
+    path("password/reset/", accounts.password_reset),
+    path("password/reset/confirm/", accounts.password_reset_confirm),
+]
+
+me_patterns = [
+    path("", accounts.me),
+    path("role/", accounts.choose_role),
+    path("password/", accounts.change_password),
+    path("phone/request/", accounts.phone_link_request),
+    path("phone/verify/", accounts.phone_link_verify),
+    path("deactivate/", accounts.deactivate),
+]
+
+admin_patterns = [
+    path("stats/", admin_api.stats),
+    path("users/", admin_api.users),
+    path("users/<uuid:pk>/toggle/", admin_api.user_toggle),
+    path("verifications/", admin_api.verifications),
+    path("verifications/<uuid:pk>/", admin_api.verification_detail),
+    path("verifications/<uuid:pk>/document/", admin_api.verification_document),
+    path("companies/", admin_api.companies),
+    path("companies/<uuid:pk>/suspend/", admin_api.company_suspend),
+    path("listings/", admin_api.listings),
+    path("listings/<uuid:pk>/moderate/", admin_api.listing_moderate),
+    path("applications/", admin_api.applications),
+    path("reports/", admin_api.reports),
+    path("reports/<uuid:pk>/resolve/", admin_api.report_resolve),
+    path("audit-logs/", admin_api.audit_logs),
+]
+
+urlpatterns = [
+    path("meta/", internships.meta),
+    path("home/", internships.home),
+    path("skills/suggest/", internships.skill_suggest),
+    path("auth/", include(auth_patterns)),
+    path("me/", include(me_patterns)),
+    path("admin/", include(admin_patterns)),
+    path("student/profile/", students.profile),
+    path("student/profile/photo/", students.profile_photo),
+    path("student/dashboard/", students.dashboard),
+    path("student/saved/", students.saved),
+    path("resumes/<uuid:pk>/download/", students.resume_download),
+    path("company/profile/", companies.profile),
+    path("company/profile/logo/", companies.logo),
+    path("company/verifications/", companies.verifications),
+    path("company/dashboard/", companies.dashboard),
+    path("companies/<slug:slug>/", companies.public_profile),
+    path("companies/<slug:slug>/reviews/", companies.submit_review),
+    path("companies/<slug:slug>/report/", companies.report_company),
+    path("interviews/<uuid:pk>/calendar.ics", interviews.ics),
+    path("", include(router.urls)),
+]

@@ -1,0 +1,39 @@
+# Local full-stack database + API (the frontend runs with `npm run dev`).
+#   docker compose up -d   ->  API on http://127.0.0.1:8000
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: internconnect
+      POSTGRES_USER: internconnect
+      POSTGRES_PASSWORD: internconnect
+    ports: ["5432:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U internconnect"]
+      interval: 5s
+      retries: 10
+
+  api:
+    build: ./backend
+    depends_on:
+      db: { condition: service_healthy }
+    ports: ["8000:8000"]
+    environment:
+      SECRET_KEY: local-dev-only-not-secret-0123456789abcdefghijklmnop
+      DEBUG: "True"
+      ALLOWED_HOSTS: localhost,127.0.0.1
+      DATABASE_URL: postgres://internconnect:internconnect@db:5432/internconnect
+      FRONTEND_URL: http://localhost:5173
+      EMAIL_BACKEND: django.core.mail.backends.console.EmailBackend
+      SMS_BACKEND: accounts.sms.ConsoleSMSBackend
+      USE_S3: "False"
+      SECURE_SSL_REDIRECT: "False"
+    volumes:
+      - media:/app/media
+      - private_media:/app/private_media
+
+volumes:
+  pgdata:
+  media:
+  private_media:

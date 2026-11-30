@@ -1,0 +1,11 @@
+{% autoescape off %}
+Hi {{ user.get_short_name|default:"there" }},
+
+Welcome to InternConnect! Please confirm your email address by opening the link below:
+
+{{ link }}
+
+This link expires in 48 hours. If you didn't create an account, you can ignore this email.
+
+- Team InternConnect
+{% endautoescape %}

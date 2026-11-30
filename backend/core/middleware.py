@@ -1,0 +1,49 @@
+class APISecurityHeadersMiddleware:
+    """Hardening headers for API responses.
+
+    `Cache-Control: no-store` matters on Vercel: external rewrites honour upstream
+    caching headers, so personal API data must never be cacheable at the CDN.
+    """
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        response = self.get_response(request)
+        if request.path.startswith("/api/"):
+            public = (request.method == "GET" and response.status_code == 200
+                      and response.get("Cache-Control", "").startswith("public"))
+            if not public:
+                # Everything except explicitly public reference data (meta, auth config).
+                response["Cache-Control"] = "private, no-store"
+            response.setdefault("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
+            response.setdefault("Permissions-Policy", "geolocation=(), camera=(), microphone=()")
+        return response
+
+
+class HealthCheckMiddleware:
+    """Answer /api/v1/health/ before host validation and HTTPS redirects.
+
+    Platform health checkers (Render, Railway) call the container directly with
+    their own Host header over plain HTTP; this keeps them from getting 400/301.
+    """
+
+    PATH = "/api/v1/health/"
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        if request.path_info == self.PATH and request.method in ("GET", "HEAD"):
+            from django.db import connection
+            from django.http import JsonResponse
+
+            try:
+                with connection.cursor() as cur:
+                    cur.execute("SELECT 1")
+            except Exception:
+                return JsonResponse({"status": "error", "database": "unavailable"}, status=503)
+            response = JsonResponse({"status": "ok", "database": "ok"})
+            response["Cache-Control"] = "no-store"
+            return response
+        return self.get_response(request)

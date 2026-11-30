@@ -1,0 +1,227 @@
+"""
+Database-backed internship search used by both the HTML pages and the REST API.
+
+- Full-text search: PostgreSQL tsvector (weighted, GIN-indexed) with prefix matching,
+  plus a trigram-free icontains fallback on title/company for very short terms.
+- Distance: Haversine great-circle distance computed in SQL from city coordinates.
+"""
+import re
+from datetime import timedelta
+
+from django import forms
+from django.contrib.postgres.search import SearchQuery, SearchRank
+from django.db.models import Case, Exists, F, FloatField, OuterRef, Q, Value, When
+from django.db.models.functions import ACos, Cos, Least, Radians, Sin
+from django.utils import timezone
+
+from core.models import City
+
+from .models import Category, Internship
+
+SORT_CHOICES = [
+    ("relevance", "Most relevant"),
+    ("latest", "Latest"),
+    ("stipend", "Highest stipend"),
+    ("distance", "Nearest"),
+    ("deadline", "Closing soon"),
+]
+DURATION_CHOICES = [("", "Any duration"), ("1", "Up to 1 month"), ("2", "Up to 2 months"), ("3", "Up to 3 months"),
+                    ("6", "Up to 6 months"), ("12", "Up to 12 months")]
+DISTANCE_CHOICES = [("", "Any distance"), ("5", "Within 5 km"), ("10", "Within 10 km"), ("25", "Within 25 km"),
+                    ("50", "Within 50 km"), ("100", "Within 100 km"), ("250", "Within 250 km")]
+DEADLINE_CHOICES = [("", "Any deadline"), ("3", "Closing in 3 days"), ("7", "Closing in 7 days"),
+                    ("15", "Closing in 15 days"), ("30", "Closing in 30 days")]
+PAID_CHOICES = [("", "Paid & unpaid"), ("paid", "Paid only"), ("unpaid", "Unpaid only")]
+STIPEND_CHOICES = [("", "Any stipend"), ("2000", "₹2,000+"), ("5000", "₹5,000+"), ("10000", "₹10,000+"),
+                   ("15000", "₹15,000+"), ("25000", "₹25,000+"), ("40000", "₹40,000+")]
+
+
+class InternshipSearchForm(forms.Form):
+    q = forms.CharField(required=False, max_length=120, label="Title, skill or keyword")
+    category = forms.ModelChoiceField(
+        queryset=Category.objects.filter(is_active=True), required=False, to_field_name="slug",
+        empty_label="All academic fields", label="Academic field",
+    )
+    company = forms.CharField(required=False, max_length=120)
+    location = forms.CharField(required=False, max_length=100, help_text="City, state or 'remote'")
+    skills = forms.CharField(required=False, max_length=200, help_text="Comma separated")
+    internship_type = forms.ChoiceField(choices=[("", "Full or part-time")] + Internship.Type.choices, required=False)
+    duration = forms.TypedChoiceField(choices=DURATION_CHOICES, required=False, coerce=int, empty_value=None)
+    city = forms.ModelChoiceField(queryset=City.objects.all(), required=False, empty_label="Any city")
+    state = forms.ChoiceField(required=False)
+    distance = forms.TypedChoiceField(choices=DISTANCE_CHOICES, required=False, coerce=int, empty_value=None)
+    near = forms.ModelChoiceField(
+        queryset=City.objects.all(), required=False, empty_label="Choose a city", label="Distance from"
+    )
+    paid = forms.ChoiceField(choices=PAID_CHOICES, required=False, label="Paid / unpaid")
+    stipend_min = forms.TypedChoiceField(choices=STIPEND_CHOICES, required=False, coerce=int, empty_value=None,
+                                         label="Minimum stipend")
+    work_mode = forms.MultipleChoiceField(choices=Internship.WorkMode.choices, required=False,
+                                          widget=forms.CheckboxSelectMultiple)
+    qualification = forms.ChoiceField(choices=[("", "Any qualification")] + Internship.Qualification.choices[1:],
+                                      required=False)
+    experience = forms.ChoiceField(choices=[("", "Any experience")] + Internship.Experience.choices, required=False)
+    deadline_within = forms.TypedChoiceField(choices=DEADLINE_CHOICES, required=False, coerce=int, empty_value=None,
+                                             label="Application deadline")
+    sort = forms.ChoiceField(choices=SORT_CHOICES, required=False)
+
+    def __init__(self, *args, default_near=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        states = City.objects.order_by("state").values_list("state", flat=True).distinct()
+        self.fields["state"].choices = [("", "Any state")] + [(s, s) for s in states]
+        self.default_near = default_near
+
+    def clean(self):
+        data = super().clean()
+        if (data.get("distance") or data.get("sort") == "distance") and not (data.get("near") or self.default_near):
+            data["near"] = data.get("city")
+        if not data.get("near"):
+            data["near"] = self.default_near
+        return data
+
+
+_TOKEN_RE = re.compile(r"[\w]+", re.UNICODE)
+
+
+def build_tsquery(text):
+    """Turn user input into a safe prefix tsquery: 'data anal' -> 'data:* & anal:*'."""
+    tokens = [t for t in _TOKEN_RE.findall(text.lower()) if t][:8]
+    if not tokens:
+        return None
+    return SearchQuery(" & ".join(f"{t}:*" for t in tokens), search_type="raw", config="english")
+
+
+def distance_expression(city):
+    """Great-circle distance in km; NULL for remote listings without a city.
+
+    (PostgreSQL's LEAST() ignores NULLs, so the remote case must be handled explicitly.)
+    """
+    lat, lng = float(city.latitude), float(city.longitude)
+    return Case(When(city__isnull=True, then=Value(None, output_field=FloatField())), default=_haversine(lat, lng),
+                output_field=FloatField())
+
+
+def _haversine(lat, lng):
+    return 6371.0 * ACos(
+        Least(
+            Value(1.0),
+            Cos(Radians(Value(lat))) * Cos(Radians(F("city__latitude"))) * Cos(Radians(F("city__longitude")) - Radians(Value(lng)))
+            + Sin(Radians(Value(lat))) * Sin(Radians(F("city__latitude"))),
+        ),
+        output_field=FloatField(),
+    )
+
+
+def search_internships(params, base_qs=None):
+    """Apply cleaned search params (dict) to the live internship queryset."""
+    qs = (base_qs if base_qs is not None else Internship.objects.live()).select_related(
+        "company", "category", "city"
+    ).prefetch_related("skills")
+    p = params
+    q = (p.get("q") or "").strip()
+    sort = p.get("sort") or ("relevance" if q else "latest")
+
+    if q:
+        tsq = build_tsquery(q)
+        cond = Q(title__icontains=q) | Q(company__name__icontains=q)
+        if tsq is not None:
+            cond |= Q(search_vector=tsq)
+            qs = qs.annotate(rank=SearchRank(F("search_vector"), tsq))
+        qs = qs.filter(cond)
+    if p.get("category"):
+        qs = qs.filter(category=p["category"])
+    if p.get("company"):
+        qs = qs.filter(company__name__icontains=p["company"].strip())
+    if p.get("location"):
+        loc = p["location"].strip()
+        if loc.lower() in ("remote", "work from home", "wfh"):
+            qs = qs.filter(work_mode=Internship.WorkMode.REMOTE)
+        else:
+            qs = qs.filter(Q(city__name__icontains=loc) | Q(city__state__icontains=loc))
+    if p.get("skills"):
+        names = [s.strip() for s in p["skills"].split(",") if s.strip()][:10]
+        if names:
+            skill_q = Q()
+            for n in names:
+                skill_q |= Q(skill__name__icontains=n)
+            through = Internship.skills.through.objects.filter(skill_q, internship_id=OuterRef("pk"))
+            qs = qs.filter(Exists(through))
+    if p.get("internship_type"):
+        qs = qs.filter(internship_type=p["internship_type"])
+    if p.get("duration"):
+        qs = qs.filter(duration_months__lte=p["duration"])
+    if p.get("city"):
+        qs = qs.filter(city=p["city"])
+    if p.get("state"):
+        qs = qs.filter(city__state=p["state"])
+    if p.get("paid") == "paid":
+        qs = qs.filter(is_paid=True)
+    elif p.get("paid") == "unpaid":
+        qs = qs.filter(is_paid=False)
+    if p.get("stipend_min"):
+        qs = qs.filter(is_paid=True, stipend_max__gte=p["stipend_min"])
+    if p.get("work_mode"):
+        qs = qs.filter(work_mode__in=p["work_mode"])
+    if p.get("qualification"):
+        qs = qs.filter(qualification__in=[p["qualification"], Internship.Qualification.ANY])
+    if p.get("experience"):
+        qs = qs.filter(experience=p["experience"])
+    if p.get("deadline_within"):
+        qs = qs.filter(deadline__lte=timezone.localdate() + timedelta(days=p["deadline_within"]))
+
+    near = p.get("near")
+    if near is not None:
+        qs = qs.annotate(distance_km=distance_expression(near))
+        if p.get("distance"):
+            qs = qs.filter(city__isnull=False, distance_km__lte=p["distance"])
+
+    if sort == "relevance" and q:
+        qs = qs.order_by(F("rank").desc(nulls_last=True), "-published_at")
+    elif sort == "stipend":
+        qs = qs.order_by("-is_paid", "-stipend_max", "-published_at")
+    elif sort == "distance" and near is not None:
+        qs = qs.order_by(F("distance_km").asc(nulls_last=True), "-published_at")
+    elif sort == "deadline":
+        qs = qs.order_by("deadline", "-published_at")
+    else:
+        qs = qs.order_by("-published_at", "-created_at")
+    return qs
+
+
+def recommended_for(student, limit=6):
+    """Simple preference-based recommendations for the student dashboard."""
+    qs = Internship.objects.live().select_related("company", "category", "city")
+    cats = list(student.preferred_categories.values_list("pk", flat=True))
+    skills = list(student.skills.values_list("pk", flat=True))
+    cond = Q()
+    if cats:
+        cond |= Q(category_id__in=cats)
+    if skills:
+        cond |= Q(skills__in=skills)
+    if cond:
+        qs = qs.filter(cond)
+    if student.paid_preference == "paid":
+        qs = qs.filter(is_paid=True)
+    if student.preferred_work_modes:
+        qs = qs.filter(work_mode__in=student.preferred_work_modes)
+    applied = student.applications.values("internship_id")
+    qs = qs.exclude(pk__in=applied)
+    city = student.preferred_city or student.city
+    if city:
+        qs = qs.annotate(distance_km=distance_expression(city)).order_by(
+            F("distance_km").asc(nulls_last=True), "-published_at"
+        )
+    else:
+        qs = qs.order_by("-published_at")
+    return list(qs.distinct()[:limit]) if not city else _dedupe(qs[: limit * 3], limit)
+
+
+def _dedupe(qs, limit):
+    seen, out = set(), []
+    for item in qs:
+        if item.pk not in seen:
+            seen.add(item.pk)
+            out.append(item)
+        if len(out) == limit:
+            break
+    return out
