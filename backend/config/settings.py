@@ -248,6 +248,9 @@ GOOGLE_OAUTH_CLIENT_ID = env("GOOGLE_OAUTH_CLIENT_ID", default="")
 OVERPASS_URL = env("OVERPASS_URL", default="https://overpass-api.de/api/interpreter")
 # Place search (Photon-compatible) and routing (OSRM-compatible; {mode} = car|bike|foot, {coords} = lng,lat;lng,lat).
 GEOCODER_URL = env("GEOCODER_URL", default="https://photon.komoot.io/api/")
+# Optional: server-side Google Maps Platform key with only the Routes API enabled. Turns on
+# bus/metro/train directions ("Transit" tab). Never exposed to browsers.
+GOOGLE_MAPS_API_KEY = env("GOOGLE_MAPS_API_KEY", default="")
 ROUTER_URL = env("ROUTER_URL", default="https://routing.openstreetmap.de/routed-{mode}/route/v1/driving/{coords}")
 
 # ---------------------------------------------------------------- phone OTP / SMS

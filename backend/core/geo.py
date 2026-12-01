@@ -26,7 +26,17 @@ from rest_framework.throttling import SimpleRateThrottle
 
 logger = logging.getLogger(__name__)
 INDIA_BBOX = (68.0, 6.0, 97.5, 37.6)  # west, south, east, north
-MODES = {"car", "bike", "foot"}
+MODES = {"car", "bike", "foot", "transit"}
+GOOGLE_ROUTES_URL = "https://routes.googleapis.com/directions/v2:computeRoutes"
+GOOGLE_FIELDS = ",".join([
+    "routes.distanceMeters", "routes.duration", "routes.polyline.geoJsonLinestring",
+    "routes.legs.steps.distanceMeters", "routes.legs.steps.staticDuration", "routes.legs.steps.travelMode",
+    "routes.legs.steps.navigationInstruction", "routes.legs.steps.transitDetails",
+])
+VEHICLE = {"BUS": "bus", "INTERCITY_BUS": "bus", "TROLLEYBUS": "bus", "SUBWAY": "metro", "METRO_RAIL": "metro",
+           "HEAVY_RAIL": "train", "COMMUTER_TRAIN": "train", "RAIL": "train", "HIGH_SPEED_TRAIN": "train",
+           "LONG_DISTANCE_TRAIN": "train", "TRAM": "tram", "LIGHT_RAIL": "tram", "MONORAIL": "metro",
+           "FERRY": "ferry", "SHARE_TAXI": "shared taxi"}
 
 
 class GeoThrottle(SimpleRateThrottle):
@@ -172,7 +182,9 @@ def route(request):
     d = _coord(request.query_params.get("to"), "to")
     mode = request.query_params.get("mode", "car")
     if mode not in MODES:
-        raise ValidationError({"mode": "Use car, bike or foot."})
+        raise ValidationError({"mode": "Use car, bike, foot or transit."})
+    if mode == "transit":
+        return _transit(o, d)
     coords = f"{o[1]},{o[0]};{d[1]},{d[0]}"
     url = settings.ROUTER_URL.format(mode=mode, coords=coords) + "?overview=full&geometries=geojson&steps=true"
 
@@ -192,6 +204,87 @@ def route(request):
                 "geometry": r["geometry"], "steps": steps}
 
     result = _cached(url, 60 * 30, run)
+    if "error" in result:
+        raise ValidationError({"detail": result["error"]})
+    return Response(result)
+
+
+# ------------------------------------------------------------------ public transport (Google Routes API)
+
+def _secs(v):
+    try:
+        return round(float(str(v or "0s").rstrip("s")))
+    except ValueError:
+        return 0
+
+
+def _transit_step(st):
+    td = st.get("transitDetails")
+    if not td:
+        text = (st.get("navigationInstruction") or {}).get("instructions") or "Walk"
+        return {"instruction": text, "distance_m": st.get("distanceMeters", 0), "duration_s": _secs(st.get("staticDuration")),
+                "type": "walk", "modifier": ""}
+    line = td.get("transitLine", {})
+    vehicle = VEHICLE.get((line.get("vehicle") or {}).get("type", ""), "transit")
+    name = line.get("nameShort") or line.get("name") or vehicle.title()
+    stops = td.get("stopDetails", {})
+    dep = (stops.get("departureStop") or {}).get("name", "")
+    arr = (stops.get("arrivalStop") or {}).get("name", "")
+    n = td.get("stopCount")
+    text = f"Take {vehicle} {name}" + (f" towards {td['headsign']}" if td.get("headsign") else "")
+    text += f" from {dep}" if dep else ""
+    text += f" to {arr}" if arr else ""
+    text += f" ({n} stop{'s' if n != 1 else ''})" if n else ""
+    return {"instruction": text, "distance_m": st.get("distanceMeters", 0), "duration_s": _secs(st.get("staticDuration")),
+            "type": vehicle, "modifier": "", "line": name, "line_color": line.get("color", ""),
+            "departure_time": (td.get("localizedValues") or {}).get("departureTime", {}).get("time", {}).get("text", "")}
+
+
+def _transit(o, d):
+    if not settings.GOOGLE_MAPS_API_KEY:
+        raise ValidationError({"mode": "Public transport directions aren't enabled on this site."})
+    # Round to ~100 m and to the current 10-minute window so nearby requests share the cache.
+    import time
+    window = int(time.time() // 600)
+    key = f"transit:{round(o[0], 3)},{round(o[1], 3)}:{round(d[0], 3)},{round(d[1], 3)}:{window}"
+    body = {
+        "origin": {"location": {"latLng": {"latitude": o[0], "longitude": o[1]}}},
+        "destination": {"location": {"latLng": {"latitude": d[0], "longitude": d[1]}}},
+        "travelMode": "TRANSIT", "polylineEncoding": "GEO_JSON_LINESTRING", "languageCode": "en-IN", "units": "METRIC",
+    }
+
+    def run():
+        req = urllib.request.Request(GOOGLE_ROUTES_URL, data=json.dumps(body).encode(), method="POST", headers={
+            "Content-Type": "application/json", "X-Goog-Api-Key": settings.GOOGLE_MAPS_API_KEY,
+            "X-Goog-FieldMask": GOOGLE_FIELDS})
+        try:
+            with urllib.request.urlopen(req, timeout=10) as r:
+                data = json.load(r)
+        except Exception as exc:
+            logger.warning("google routes error: %s", exc)
+            raise GeoUnavailable()
+        routes = data.get("routes") or []
+        if not routes:
+            return {"error": "No public transport route found. Try another starting point or travel mode."}
+        r = routes[0]
+        steps = [_transit_step(st) for leg in r.get("legs", []) for st in leg.get("steps", [])]
+        # Merge consecutive walking steps into one line for readability.
+        merged = []
+        for st in steps:
+            if merged and st["type"] == "walk" and merged[-1]["type"] == "walk":
+                merged[-1]["distance_m"] += st["distance_m"]
+                merged[-1]["duration_s"] += st["duration_s"]
+                continue
+            merged.append(st)
+        for st in merged:
+            if st["type"] == "walk" and st["instruction"] and not st["instruction"].lower().startswith("walk"):
+                st["instruction"] = f"Walk: {st['instruction']}"
+        return {"distance_m": r.get("distanceMeters", 0), "duration_s": _secs(r.get("duration")), "mode": "transit",
+                "geometry": (r.get("polyline") or {}).get("geoJsonLinestring")
+                or {"type": "LineString", "coordinates": [[o[1], o[0]], [d[1], d[0]]]},
+                "steps": merged, "attribution": "Directions © Google"}
+
+    result = _cached(key, 60 * 10, run)
     if "error" in result:
         raise ValidationError({"detail": result["error"]})
     return Response(result)

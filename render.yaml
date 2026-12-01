@@ -44,6 +44,8 @@ services:
         sync: false
       - key: GOOGLE_OAUTH_CLIENT_ID
         sync: false
+      - key: GOOGLE_MAPS_API_KEY     # optional: bus/metro/train directions (Routes API only)
+        sync: false
       - key: SMS_BACKEND
         value: accounts.sms.TwilioSMSBackend
       - key: TWILIO_ACCOUNT_SID

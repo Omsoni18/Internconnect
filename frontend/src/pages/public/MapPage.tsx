@@ -15,9 +15,11 @@ import { useMeta } from "../../lib/meta";
 const WORK_MODE: Record<string, string> = { onsite: "On-site", remote: "Remote", hybrid: "Hybrid" };
 const TRAVEL = [
   { mode: "car", icon: "car-front", label: "Drive" },
+  { mode: "transit", icon: "bus-front", label: "Transit" },
   { mode: "bike", icon: "bicycle", label: "Bike" },
   { mode: "foot", icon: "person-walking", label: "Walk" },
 ] as const;
+const STEP_ICON: Record<string, string> = { bus: "bus-front", metro: "train-lightrail-front", train: "train-front", tram: "train-lightrail-front", ferry: "water", walk: "person-walking", "shared taxi": "taxi-front" };
 const PLACES_MIN_ZOOM = 11;
 
 type Origin = { label: string; at: LatLng };
@@ -227,6 +229,7 @@ function PlacePanel({ base, origin, onClose, onRoute }: { base: MapPlace; origin
 }
 
 function stepIcon(type: string, mod: string) {
+  if (STEP_ICON[type]) return STEP_ICON[type];
   if (type === "depart") return "record-circle";
   if (type === "arrive") return "geo-alt-fill";
   if (type.includes("roundabout") || type === "rotary") return "arrow-repeat";
@@ -240,6 +243,7 @@ function RoutePanel({ target, me, setMe, onClose, onRoute }: {
   target: Target; me: LatLng | null; setMe: (p: LatLng) => void; onClose: () => void; onRoute: (r: Route | null) => void;
 }) {
   const toast = useToast();
+  const { config } = useMeta();
   const [mode, setMode] = useState<Route["mode"]>("car");
   const [origin, setOrigin] = useState<{ label: string; at: LatLng } | null>(me ? { label: "Your location", at: me } : null);
   const [q, setQ] = useState("");
@@ -298,7 +302,7 @@ function RoutePanel({ target, me, setMe, onClose, onRoute }: {
       <div className="route-from"><i className="bi bi-geo-alt-fill text-danger" /><span className="route-from-value static text-truncate">{target.name}</span></div>
 
       <div className="route-modes" role="tablist">
-        {TRAVEL.map((t) => (
+        {TRAVEL.filter((t) => t.mode !== "transit" || config?.transit_directions).map((t) => (
           <button key={t.mode} type="button" role="tab" aria-selected={mode === t.mode} className={mode === t.mode ? "active" : ""} onClick={() => setMode(t.mode)}>
             <i className={`bi bi-${t.icon}`} /><span>{t.label}</span>
           </button>
@@ -311,7 +315,7 @@ function RoutePanel({ target, me, setMe, onClose, onRoute }: {
         <>
           <div className="route-summary">
             <div><b className="text-success fs-5">{fmtDuration(route.duration_s)}</b> <span className="text-muted">({fmtKm(route.distance_m / 1000)})</span></div>
-            <div className="small text-muted">{mode === "car" ? "Without live traffic" : "Using paths suited to this mode"}</div>
+            <div className="small text-muted">{mode === "car" ? "Without live traffic" : mode === "transit" ? "Scheduled times; check before you leave" : "Using paths suited to this mode"}</div>
           </div>
           <a className="btn btn-primary w-100 mb-3" href={directionsUrl(target, { mode, origin: origin?.at })} target="_blank" rel="noopener noreferrer">
             <i className="bi bi-cursor-fill me-1" />Start navigation in Google Maps
@@ -319,13 +323,13 @@ function RoutePanel({ target, me, setMe, onClose, onRoute }: {
           <ol className="route-steps">
             {route.steps.map((s, i) => (
               <li key={i}>
-                <i className={`bi bi-${stepIcon(s.type, s.modifier)}`} />
-                <span className="flex-grow-1">{s.instruction}</span>
+                <i className={`bi bi-${stepIcon(s.type, s.modifier)}`} style={s.line_color ? { color: s.line_color } : undefined} />
+                <span className="flex-grow-1">{s.instruction}{s.departure_time && <small className="d-block text-muted">Departs {s.departure_time}</small>}</span>
                 {s.distance_m > 0 && <small className="text-muted text-nowrap">{fmtKm(s.distance_m / 1000)}</small>}
               </li>
             ))}
           </ol>
-          <div className="small text-muted">Routes © OpenStreetMap contributors · OSRM</div>
+          <div className="small text-muted">{route.attribution || "Routes © OpenStreetMap contributors · OSRM"}</div>
         </>
       )}
       {!origin && <p className="small text-muted mt-3">Choose where you're starting from to see the route, travel time and turn-by-turn directions.</p>}

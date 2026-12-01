@@ -56,3 +56,38 @@ class GeoTests(BaseTestCase):
             self.assertEqual(self.client.get(self.url("/geo/route/?from=12.97,77.59&to=12.9,77.6")).status_code, 400)
         with mock.patch("urllib.request.urlopen", side_effect=OSError("down")):
             self.assertEqual(self.client.get(self.url("/geo/route/?from=12.97,77.59&to=12.8,77.6")).status_code, 503)
+
+
+GOOGLE = {"routes": [{"distanceMeters": 7400, "duration": "1860s",
+          "polyline": {"geoJsonLinestring": {"type": "LineString", "coordinates": [[77.59, 12.97], [77.62, 12.93]]}},
+          "legs": [{"steps": [
+              {"distanceMeters": 300, "staticDuration": "240s", "travelMode": "WALK",
+               "navigationInstruction": {"instructions": "Walk to MG Road Metro"}},
+              {"distanceMeters": 6800, "staticDuration": "1380s", "travelMode": "TRANSIT",
+               "transitDetails": {"headsign": "Whitefield", "stopCount": 5,
+                                  "stopDetails": {"departureStop": {"name": "MG Road"}, "arrivalStop": {"name": "Indiranagar"}},
+                                  "transitLine": {"nameShort": "Purple Line", "color": "#800080", "vehicle": {"type": "SUBWAY"}}}},
+              {"distanceMeters": 300, "staticDuration": "240s", "travelMode": "WALK", "navigationInstruction": {}},
+          ]}]}]}
+
+
+class TransitTests(BaseTestCase):
+    def test_disabled_without_key(self):
+        self.assertFalse(self.client.get(self.url("/auth/config/")).json()["transit_directions"])
+        r = self.client.get(self.url("/geo/route/?from=12.97,77.59&to=12.93,77.62&mode=transit"))
+        self.assertEqual(r.status_code, 400)
+
+    def test_transit_with_key(self):
+        from django.test import override_settings
+        with override_settings(GOOGLE_MAPS_API_KEY="server-key"), fake(GOOGLE) as m:
+            self.assertTrue(self.client.get(self.url("/auth/config/")).json()["transit_directions"])
+            r = self.client.get(self.url("/geo/route/?from=12.97,77.59&to=12.93,77.62&mode=transit"))
+        self.assertEqual(r.status_code, 200, r.content)
+        d = r.json()
+        self.assertEqual((d["mode"], d["duration_s"], d["distance_m"]), ("transit", 1860, 7400))
+        self.assertEqual(d["steps"][1]["instruction"],
+                         "Take metro Purple Line towards Whitefield from MG Road to Indiranagar (5 stops)")
+        self.assertEqual(d["steps"][0]["instruction"], "Walk to MG Road Metro")
+        req = m.call_args[0][0]
+        self.assertEqual(req.get_header("X-goog-api-key"), "server-key")
+        self.assertIn("transitDetails", req.get_header("X-goog-fieldmask"))

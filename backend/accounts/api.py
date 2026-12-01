@@ -70,6 +70,7 @@ def auth_config(request):
         "google_client_id": settings.GOOGLE_OAUTH_CLIENT_ID or None,
         "phone_login": settings.PHONE_LOGIN_ENABLED,
         "email_verification": settings.EMAIL_VERIFICATION,
+        "transit_directions": bool(settings.GOOGLE_MAPS_API_KEY),
     }), 300)
 
 
