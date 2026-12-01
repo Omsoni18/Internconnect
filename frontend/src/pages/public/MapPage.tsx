@@ -1,48 +1,125 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { CompanyMap } from "../../components/MapView";
+import { ExploreMap } from "../../components/MapView";
 import { useToast } from "../../components/toast";
 import { ErrorState, LogoBox, Stars } from "../../components/ui";
+import { api } from "../../lib/api";
+import { useAuth } from "../../lib/auth";
 import { useApi, useDocumentTitle, useQueryState } from "../../lib/hooks";
-import { directionsUrl, distanceKm, fmtKm, locateMe, type LatLng, type MapCompany } from "../../lib/maps";
+import {
+  directionsUrl, distanceKm, fmtDuration, fmtKm, locateMe, streetViewUrl,
+  type GeoResult, type LatLng, type MapCompany, type MapPlace, type MapStyleKey, type Route, type Selection,
+} from "../../lib/maps";
 import { useMeta } from "../../lib/meta";
 
 const inr = (n: number) => `₹${n.toLocaleString("en-IN")}`;
 const stipend = (i: MapCompany["internships"][number]) =>
   !i.stipend_max ? "Unpaid" : i.stipend_min && i.stipend_min !== i.stipend_max ? `${inr(i.stipend_min)} – ${inr(i.stipend_max)}` : inr(i.stipend_max);
-const MODE: Record<string, string> = { onsite: "On-site", remote: "Remote", hybrid: "Hybrid" };
+const WORK_MODE: Record<string, string> = { onsite: "On-site", remote: "Remote", hybrid: "Hybrid" };
+const TRAVEL = [
+  { mode: "car", icon: "car-front", label: "Drive" },
+  { mode: "bike", icon: "bicycle", label: "Bike" },
+  { mode: "foot", icon: "person-walking", label: "Walk" },
+] as const;
+const PLACES_MIN_ZOOM = 11;
+
+type Target = { name: string; address?: string; city_name?: string | null; location: MapCompany["location"] };
+
+// ------------------------------------------------------------------ small pieces
 
 function Rating({ c }: { c: MapCompany }) {
   if (!c.review_count || c.average_rating == null) return <span className="small text-muted">No reviews yet</span>;
   return (
-    <span className="small d-inline-flex align-items-center gap-1">
-      <Stars value={c.average_rating} />
-      <b>{c.average_rating.toFixed(1)}</b>
+    <span className="small d-inline-flex align-items-center gap-1 flex-wrap">
+      <Stars value={c.average_rating} /><b>{c.average_rating.toFixed(1)}</b>
       <span className="text-muted">({c.review_count} review{c.review_count > 1 ? "s" : ""})</span>
     </span>
   );
 }
+
+function useGeoSearch(q: string, near: LatLng | null) {
+  const [results, setResults] = useState<GeoResult[]>([]);
+  useEffect(() => {
+    if (q.trim().length < 3) { setResults([]); return; }
+    let live = true;
+    const t = setTimeout(async () => {
+      try {
+        const r = await api<{ results: GeoResult[] }>("/geo/search/", { params: { q, ...(near ? { near: `${near.lat},${near.lng}` } : {}) } });
+        if (live) setResults(r.results);
+      } catch { if (live) setResults([]); }
+    }, 450);
+    return () => { live = false; clearTimeout(t); };
+  }, [q, near]);
+  return results;
+}
+
+function MapControls({ styleKey, setStyleKey, tilt, setTilt }: { styleKey: MapStyleKey; setStyleKey: (s: MapStyleKey) => void; tilt: boolean; setTilt: (b: boolean) => void }) {
+  const opts: { key: MapStyleKey; label: string; icon: string }[] = [
+    { key: "streets", label: "Map", icon: "map" },
+    { key: "satellite", label: "Satellite", icon: "globe-asia-australia" },
+    { key: "light", label: "Light", icon: "brightness-high" },
+  ];
+  return (
+    <div className="map-layer-switch" role="group" aria-label="Map type">
+      {opts.map((o) => (
+        <button key={o.key} type="button" className={styleKey === o.key ? "active" : ""} aria-pressed={styleKey === o.key} onClick={() => setStyleKey(o.key)}>
+          <i className={`bi bi-${o.icon}`} /><span>{o.label}</span>
+        </button>
+      ))}
+      <button type="button" className={tilt ? "active" : ""} aria-pressed={tilt} onClick={() => setTilt(!tilt)} title="Tilt the map to see 3D buildings">
+        <i className="bi bi-badge-3d" /><span>3D</span>
+      </button>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ rows
 
 function CompanyRow({ c, me, onClick }: { c: MapCompany; me: LatLng | null; onClick: () => void }) {
   return (
     <button type="button" className="map-row" onClick={onClick}>
       <LogoBox src={c.logo} name={c.name} />
       <span className="min-w-0 flex-grow-1 text-start">
-        <span className="d-block fw-semibold text-truncate">{c.name}</span>
+        <span className="d-block fw-semibold text-truncate">{c.name} <i className="bi bi-patch-check-fill text-warning small" /></span>
         <span className="d-block small text-muted text-truncate">
-          {[c.industry_name, c.city_name?.split(",")[0]].filter(Boolean).join(" · ")}
-          {me && <> · {fmtKm(distanceKm(me, c.location))}</>}
+          {[c.industry_name, c.city_name?.split(",")[0]].filter(Boolean).join(" · ")}{me && <> · {fmtKm(distanceKm(me, c.location))}</>}
         </span>
         <Rating c={c} />
       </span>
-      <span className={`map-row-count ${c.open_count ? "" : "zero"}`}>
-        <b>{c.open_count}</b><small>open</small>
+      <span className={`map-row-count ${c.open_count ? "" : "zero"}`}><b>{c.open_count}</b><small>open</small></span>
+    </button>
+  );
+}
+
+function PlaceRow({ p, me, onClick }: { p: MapPlace; me: LatLng | null; onClick: () => void }) {
+  return (
+    <button type="button" className="map-row is-place" onClick={onClick}>
+      <span className="map-row-icon"><i className="bi bi-building" /></span>
+      <span className="min-w-0 flex-grow-1 text-start">
+        <span className="d-block fw-semibold text-truncate">{p.name}</span>
+        <span className="d-block small text-muted text-truncate">
+          {[p.category, p.address || p.city_name?.split(",")[0]].filter(Boolean).join(" · ")}{me && <> · {fmtKm(distanceKm(me, p.location))}</>}
+        </span>
       </span>
     </button>
   );
 }
 
-function CompanyPanel({ c, me, onClose }: { c: MapCompany; me: LatLng | null; onClose: () => void }) {
+// ------------------------------------------------------------------ panels
+
+function ActionBar({ target, onRoute }: { target: Target; onRoute: () => void }) {
+  return (
+    <div className="map-actions">
+      <button type="button" className="map-action primary" onClick={onRoute}><i className="bi bi-sign-turn-right-fill" /><span>Directions</span></button>
+      <a className="map-action" href={directionsUrl(target)} target="_blank" rel="noopener noreferrer"><i className="bi bi-google" /><span>Google Maps</span></a>
+      {target.location.precise && (
+        <a className="map-action" href={streetViewUrl(target.location)} target="_blank" rel="noopener noreferrer"><i className="bi bi-person-standing" /><span>Street View</span></a>
+      )}
+    </div>
+  );
+}
+
+function CompanyPanel({ c, me, onClose, onRoute }: { c: MapCompany; me: LatLng | null; onClose: () => void; onRoute: () => void }) {
   return (
     <div className="map-detail">
       <div className="d-flex gap-3 align-items-start">
@@ -54,21 +131,11 @@ function CompanyPanel({ c, me, onClose }: { c: MapCompany; me: LatLng | null; on
         </div>
         <button type="button" className="btn btn-ghost btn-icon" onClick={onClose} aria-label="Close"><i className="bi bi-x-lg" /></button>
       </div>
-      {c.tagline && <p className="small mt-3 mb-0">{c.tagline}</p>}
-      <div className="small mt-3 d-grid gap-1">
-        <div><i className="bi bi-geo-alt me-2 text-muted" />
-          {c.address || c.city_name}
-          {!c.location.precise && <span className="text-muted"> (approximate – city centre)</span>}
-        </div>
-        {me && <div><i className="bi bi-signpost-split me-2 text-muted" />{fmtKm(distanceKm(me, c.location))} from you (straight line)</div>}
-      </div>
-      <div className="d-flex gap-2 mt-3">
-        <a className="btn btn-primary flex-grow-1" href={directionsUrl(c)} target="_blank" rel="noopener noreferrer">
-          <i className="bi bi-sign-turn-right me-1" />Directions
-        </a>
-        <Link className="btn btn-outline-primary flex-grow-1" to={`/companies/${c.slug}`}>
-          <i className="bi bi-building me-1" />Company profile
-        </Link>
+      <ActionBar target={c} onRoute={onRoute} />
+      {c.tagline && <p className="small mb-2">{c.tagline}</p>}
+      <div className="small d-grid gap-1">
+        <div><i className="bi bi-geo-alt me-2 text-muted" />{c.address || c.city_name}{!c.location.precise && <span className="text-muted"> (approximate – city centre)</span>}</div>
+        {me && <div><i className="bi bi-signpost-split me-2 text-muted" />{fmtKm(distanceKm(me, c.location))} from you</div>}
       </div>
       <h3 className="h6 mt-4 mb-2">Open internships ({c.open_count})</h3>
       {c.internships.length ? (
@@ -76,19 +143,177 @@ function CompanyPanel({ c, me, onClose }: { c: MapCompany; me: LatLng | null; on
           {c.internships.map((i) => (
             <Link key={i.id} to={`/internships/${i.id}/${i.slug}`} className="map-intern">
               <span className="fw-semibold d-block">{i.title}</span>
-              <span className="small text-muted">{i.category} · {MODE[i.work_mode] || i.work_mode} · <span className="stipend">{stipend(i)}</span></span>
+              <span className="small text-muted">{i.category} · {WORK_MODE[i.work_mode] || i.work_mode} · <span className="stipend">{stipend(i)}</span></span>
             </Link>
           ))}
-          {c.open_count > c.internships.length && (
-            <Link className="small fw-semibold" to={`/companies/${c.slug}`}>See all {c.open_count} internships <i className="bi bi-arrow-right" /></Link>
-          )}
         </div>
-      ) : (
-        <p className="small text-muted mb-0">No open internships right now. Check the company profile for reviews and future roles.</p>
-      )}
+      ) : <p className="small text-muted">No open internships right now.</p>}
+      <Link className="btn btn-outline-primary w-100 mt-3" to={`/companies/${c.slug}`}>
+        <i className="bi bi-building me-1" />Full profile, all internships &amp; reviews
+      </Link>
     </div>
   );
 }
+
+function PlacePanel({ base, me, onClose, onRoute }: { base: MapPlace; me: LatLng | null; onClose: () => void; onRoute: () => void }) {
+  const { user } = useAuth();
+  const toast = useToast();
+  const { data, reload } = useApi<MapPlace>(`/places/${base.id}/`);
+  const p = { ...base, ...(data || {}) };
+  const [claiming, setClaiming] = useState(false);
+  const [msg, setMsg] = useState("");
+  return (
+    <div className="map-detail">
+      <div className="d-flex gap-3 align-items-start">
+        <span className="map-row-icon lg"><i className="bi bi-building" /></span>
+        <div className="min-w-0 flex-grow-1">
+          <h2 className="h5 mb-1">{p.name}</h2>
+          <span className="badge text-bg-light border">Not on InternConnect yet</span>
+          <div className="small text-muted mt-1">{[p.category, p.city_name].filter(Boolean).join(" · ")}</div>
+        </div>
+        <button type="button" className="btn btn-ghost btn-icon" onClick={onClose} aria-label="Close"><i className="bi bi-x-lg" /></button>
+      </div>
+      <ActionBar target={p} onRoute={onRoute} />
+      <div className="small d-grid gap-1">
+        <div><i className="bi bi-geo-alt me-2 text-muted" />{p.address || p.city_name || "Address not listed"}</div>
+        {me && <div><i className="bi bi-signpost-split me-2 text-muted" />{fmtKm(distanceKm(me, p.location))} from you</div>}
+        {p.website && <div><i className="bi bi-globe me-2 text-muted" /><a href={p.website} target="_blank" rel="noopener noreferrer nofollow">{p.website.replace(/^https?:\/\//, "")}</a></div>}
+      </div>
+      <div className="map-note mt-3">
+        <i className="bi bi-info-circle" />
+        <span>This office comes from public OpenStreetMap data. Internships, ratings and reviews appear once the company joins InternConnect and is verified.</span>
+      </div>
+      {user?.role === "company" ? (
+        p.my_claim ? (
+          <div className="alert alert-info small mt-3 mb-0">Your claim: <b>{p.my_claim.status_label}</b>{p.my_claim.notes && <> – {p.my_claim.notes}</>}</div>
+        ) : claiming ? (
+          <form className="mt-3" onSubmit={async (e) => {
+            e.preventDefault();
+            try { const r = await api<{ detail: string }>(`/places/${p.id}/claim/`, { body: { message: msg } }); toast(r.detail); setClaiming(false); reload(); }
+            catch (err: any) { toast(err.message, "danger"); }
+          }}>
+            <label className="form-label small" htmlFor="claim-msg">How are you connected to this office?</label>
+            <textarea id="claim-msg" className="form-control mb-2" rows={3} maxLength={1000} value={msg} onChange={(e) => setMsg(e.target.value)} placeholder="e.g. I'm the HR lead at this office." />
+            <div className="d-flex gap-2"><button className="btn btn-primary btn-sm">Send claim</button><button type="button" className="btn btn-ghost btn-sm" onClick={() => setClaiming(false)}>Cancel</button></div>
+          </form>
+        ) : (
+          <button type="button" className="btn btn-accent w-100 mt-3" onClick={() => setClaiming(true)}><i className="bi bi-patch-check me-1" />This is my company – claim it</button>
+        )
+      ) : !user ? (
+        <Link className="btn btn-accent w-100 mt-3" to="/signup?role=company"><i className="bi bi-building-add me-1" />Is this your company? List it free</Link>
+      ) : null}
+    </div>
+  );
+}
+
+function stepIcon(type: string, mod: string) {
+  if (type === "depart") return "record-circle";
+  if (type === "arrive") return "geo-alt-fill";
+  if (type.includes("roundabout") || type === "rotary") return "arrow-repeat";
+  if (mod.includes("uturn")) return "arrow-return-left";
+  if (mod.includes("left")) return "arrow-up-left";
+  if (mod.includes("right")) return "arrow-up-right";
+  return "arrow-up";
+}
+
+function RoutePanel({ target, me, setMe, onClose, onRoute }: {
+  target: Target; me: LatLng | null; setMe: (p: LatLng) => void; onClose: () => void; onRoute: (r: Route | null) => void;
+}) {
+  const toast = useToast();
+  const [mode, setMode] = useState<Route["mode"]>("car");
+  const [origin, setOrigin] = useState<{ label: string; at: LatLng } | null>(me ? { label: "Your location", at: me } : null);
+  const [q, setQ] = useState("");
+  const results = useGeoSearch(q, me);
+  const [route, setRoute] = useState<Route | null>(null);
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (!origin) return;
+    let live = true;
+    setBusy(true);
+    setErr("");
+    api<Route>("/geo/route/", { params: { from: `${origin.at.lat},${origin.at.lng}`, to: `${target.location.lat},${target.location.lng}`, mode } })
+      .then((r) => { if (live) { setRoute(r); onRoute(r); } })
+      .catch((e) => { if (live) { setRoute(null); onRoute(null); setErr(e.message); } })
+      .finally(() => { if (live) setBusy(false); });
+    return () => { live = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [origin, mode, target]);
+  useEffect(() => () => onRoute(null), []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const useMyLocation = async () => {
+    try { const p = await locateMe(); setMe(p); setOrigin({ label: "Your location", at: p }); }
+    catch (e: any) { toast(e.message, "danger"); }
+  };
+
+  return (
+    <div className="map-detail">
+      <div className="d-flex align-items-start gap-2">
+        <button type="button" className="btn btn-ghost btn-icon" onClick={onClose} aria-label="Back"><i className="bi bi-arrow-left" /></button>
+        <div className="min-w-0 flex-grow-1">
+          <div className="small text-muted">Directions to</div>
+          <h2 className="h6 mb-0 text-truncate">{target.name}</h2>
+        </div>
+      </div>
+
+      <div className="route-from mt-3">
+        <i className="bi bi-circle text-primary" />
+        {origin ? (
+          <button type="button" className="route-from-value" onClick={() => setOrigin(null)} title="Change starting point">{origin.label}<i className="bi bi-pencil ms-2 small text-muted" /></button>
+        ) : (
+          <div className="flex-grow-1 position-relative">
+            <input className="form-control form-control-sm" autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Choose starting point" aria-label="Starting point" />
+            <div className="route-suggest">
+              <button type="button" onClick={useMyLocation}><i className="bi bi-crosshair text-primary" /> Your location</button>
+              {results.map((r, i) => (
+                <button type="button" key={i} onClick={() => { setOrigin({ label: r.name, at: { lat: r.lat, lng: r.lng } }); setQ(""); }}>
+                  <i className="bi bi-geo-alt" /> <span><b>{r.name}</b>{r.label && <small className="d-block text-muted">{r.label}</small>}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+      <div className="route-from"><i className="bi bi-geo-alt-fill text-danger" /><span className="route-from-value static text-truncate">{target.name}</span></div>
+
+      <div className="route-modes" role="tablist">
+        {TRAVEL.map((t) => (
+          <button key={t.mode} type="button" role="tab" aria-selected={mode === t.mode} className={mode === t.mode ? "active" : ""} onClick={() => setMode(t.mode)}>
+            <i className={`bi bi-${t.icon}`} /><span>{t.label}</span>
+          </button>
+        ))}
+      </div>
+
+      {busy && <div className="small text-muted py-3"><span className="spinner-border spinner-border-sm me-2" />Finding the best route…</div>}
+      {err && !busy && <div className="alert alert-warning small mt-2">{err}</div>}
+      {route && !busy && (
+        <>
+          <div className="route-summary">
+            <div><b className="text-success fs-5">{fmtDuration(route.duration_s)}</b> <span className="text-muted">({fmtKm(route.distance_m / 1000)})</span></div>
+            <div className="small text-muted">{mode === "car" ? "Without live traffic" : "Using paths suited to this mode"}</div>
+          </div>
+          <a className="btn btn-primary w-100 mb-3" href={directionsUrl(target, { mode, origin: origin?.at })} target="_blank" rel="noopener noreferrer">
+            <i className="bi bi-cursor-fill me-1" />Start navigation in Google Maps
+          </a>
+          <ol className="route-steps">
+            {route.steps.map((s, i) => (
+              <li key={i}>
+                <i className={`bi bi-${stepIcon(s.type, s.modifier)}`} />
+                <span className="flex-grow-1">{s.instruction}</span>
+                {s.distance_m > 0 && <small className="text-muted text-nowrap">{fmtKm(s.distance_m / 1000)}</small>}
+              </li>
+            ))}
+          </ol>
+          <div className="small text-muted">Routes © OpenStreetMap contributors · OSRM</div>
+        </>
+      )}
+      {!origin && <p className="small text-muted mt-3">Choose where you're starting from to see the route, travel time and turn-by-turn directions.</p>}
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ page
 
 export default function MapPage() {
   useDocumentTitle("Companies map");
@@ -98,11 +323,20 @@ export default function MapPage() {
   const params = { q: query.q || "", category: query.category || "", hiring: query.hiring || "" };
   const { data, error, loading, reload } = useApi<{ count: number; results: MapCompany[] }>("/companies/map/", params);
   const [q, setQ] = useState(params.q);
+  const [focus, setFocus] = useState(false);
   const [me, setMe] = useState<LatLng | null>(null);
   const [locating, setLocating] = useState(false);
   const [sheetOpen, setSheetOpen] = useState(false);
+  const [styleKey, setStyleKey] = useState<MapStyleKey>("streets");
+  const [tilt, setTilt] = useState(false);
+  const [places, setPlaces] = useState<MapPlace[]>([]);
+  const [zoom, setZoom] = useState(4);
+  const [routing, setRouting] = useState(false);
+  const [route, setRoute] = useState<Route | null>(null);
+  const [searched, setSearched] = useState<MapPlace | null>(null);
+  const viewport = useRef<[number, number, number, number] | null>(null);
+  const geoResults = useGeoSearch(focus ? q : "", me);
 
-  // Debounced search box -> URL.
   useEffect(() => {
     const t = setTimeout(() => { if (q !== params.q) update({ q }); }, 350);
     return () => clearTimeout(t);
@@ -113,21 +347,106 @@ export default function MapPage() {
     const list = data?.results || [];
     return me ? [...list].sort((a, b) => distanceKm(me, a.location) - distanceKm(me, b.location)) : list;
   }, [data, me]);
-  const selected = companies.find((c) => c.slug === query.company) || null;
-  const select = (slug: string | null) => update({ company: slug || "" }, false);
+
+  // Real offices (not on InternConnect yet) inside the visible area.
+  const placeSeq = useRef(0);
+  const loadPlaces = useCallback(async (bbox: [number, number, number, number] | null, z: number) => {
+    const id = ++placeSeq.current;
+    if (!bbox || z < PLACES_MIN_ZOOM || params.hiring) { setPlaces([]); return; }
+    try {
+      const r = await api<{ results: MapPlace[] }>("/places/map/", { params: { bbox: bbox.map((n) => n.toFixed(4)).join(","), q: params.q, category: params.category } });
+      if (id === placeSeq.current) setPlaces(r.results);
+    } catch { if (id === placeSeq.current) setPlaces([]); }
+  }, [params.q, params.category, params.hiring]);
+  useEffect(() => { loadPlaces(viewport.current, zoom); }, [loadPlaces]); // eslint-disable-line react-hooks/exhaustive-deps
+  const vpTimer = useRef<number | undefined>(undefined);
+  const onViewport = useCallback((bbox: [number, number, number, number], z: number) => {
+    viewport.current = bbox;
+    setZoom(z);
+    window.clearTimeout(vpTimer.current);
+    vpTimer.current = window.setTimeout(() => loadPlaces(bbox, z), 300);
+  }, [loadPlaces]);
+
+  const allPlaces = useMemo(() => {
+    const list = searched ? [...places, searched] : places;
+    return me ? [...list].sort((a, b) => distanceKm(me, a.location) - distanceKm(me, b.location)) : list;
+  }, [places, searched, me]);
+
+  const selection: Selection = query.company ? { kind: "company", id: companies.find((c) => c.slug === query.company)?.id || "" }
+    : query.place ? { kind: "place", id: query.place } : null;
+  const selCompany = selection?.kind === "company" ? companies.find((c) => c.id === selection.id) || null : null;
+  const selPlace = selection?.kind === "place" ? allPlaces.find((p) => p.id === selection.id) || null : null;
+  const target: Target | null = selCompany || selPlace;
+
+  const select = (s: Selection) => {
+    setRouting(false);
+    setSheetOpen(false);
+    if (!s) return update({ company: "", place: "" }, false);
+    if (s.kind === "company") update({ company: companies.find((c) => c.id === s.id)?.slug || "", place: "" }, false);
+    else update({ place: s.id, company: "" }, false);
+  };
 
   const nearMe = async () => {
     setLocating(true);
     try { setMe(await locateMe()); } catch (e: any) { toast(e.message, "danger"); } finally { setLocating(false); }
   };
 
+  // Address / area search result -> temporary pin, selected.
+  const goTo = (r: GeoResult) => {
+    const id = `geo:${r.lat},${r.lng}`;
+    setFocus(false);
+    setQ("");
+    setSearched({ id, name: r.name, kind: "search", category: null, category_slug: null, city_name: r.label, address: r.label, location: { lat: r.lat, lng: r.lng, precise: true } });
+    update({ q: "", place: id, company: "" }, false);
+  };
+  const matching = focus && q.trim().length >= 2 ? companies.filter((c) => c.name.toLowerCase().includes(q.toLowerCase())).slice(0, 4) : [];
+
+  let panel: ReactNode = null;
+  if (routing && target) {
+    panel = <RoutePanel target={target} me={me} setMe={setMe} onClose={() => setRouting(false)} onRoute={setRoute} />;
+  } else if (selCompany) {
+    panel = <CompanyPanel c={selCompany} me={me} onClose={() => select(null)} onRoute={() => setRouting(true)} />;
+  } else if (selPlace?.kind === "search") {
+    panel = (
+      <div className="map-detail">
+        <div className="d-flex align-items-start gap-2">
+          <div className="min-w-0 flex-grow-1"><h2 className="h5 mb-1">{selPlace.name}</h2><div className="small text-muted">{selPlace.address}</div></div>
+          <button type="button" className="btn btn-ghost btn-icon" onClick={() => { setSearched(null); select(null); }} aria-label="Close"><i className="bi bi-x-lg" /></button>
+        </div>
+        <ActionBar target={selPlace} onRoute={() => setRouting(true)} />
+        <p className="small text-muted mb-0">Move or zoom the map to see verified companies and other offices around here.</p>
+      </div>
+    );
+  } else if (selPlace) {
+    panel = <PlacePanel key={selPlace.id} base={selPlace} me={me} onClose={() => select(null)} onRoute={() => setRouting(true)} />;
+  }
+
+  const listPlaces = allPlaces.filter((p) => p.kind !== "search").slice(0, 60);
+
   return (
-    <div className={`map-shell ${selected ? "has-selection" : ""} ${sheetOpen ? "sheet-open" : ""}`}>
+    <div className={`map-shell ${panel ? "has-selection" : ""} ${sheetOpen ? "sheet-open" : ""}`}>
       <aside className="map-side">
         <div className="map-toolbar">
-          <div className="input-group">
-            <span className="input-group-text bg-white"><i className="bi bi-search" /></span>
-            <input className="form-control" type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Company, field or industry" aria-label="Search companies" />
+          <div className="position-relative">
+            <div className="input-group">
+              <span className="input-group-text bg-white"><i className="bi bi-search" /></span>
+              <input className="form-control" type="search" value={q} onChange={(e) => setQ(e.target.value)} onFocus={() => setFocus(true)}
+                onBlur={() => setTimeout(() => setFocus(false), 200)} placeholder="Search companies, areas or addresses" aria-label="Search the map" />
+            </div>
+            {focus && (matching.length > 0 || geoResults.length > 0) && (
+              <div className="map-suggest">
+                {matching.map((c) => (
+                  <button type="button" key={c.id} onMouseDown={(e) => e.preventDefault()} onClick={() => { setFocus(false); select({ kind: "company", id: c.id }); }}>
+                    <i className="bi bi-patch-check-fill text-warning" /><span><b>{c.name}</b><small className="d-block text-muted">{c.city_name}</small></span>
+                  </button>
+                ))}
+                {geoResults.map((r, i) => (
+                  <button type="button" key={i} onMouseDown={(e) => e.preventDefault()} onClick={() => goTo(r)}>
+                    <i className="bi bi-geo-alt" /><span><b>{r.name}</b>{r.label && <small className="d-block text-muted">{r.label}</small>}</span>
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
           <div className="map-filters d-flex gap-2 mt-2">
             <select className="form-select form-select-sm flex-grow-1" value={params.category} onChange={(e) => update({ category: e.target.value })} aria-label="Field">
@@ -143,22 +462,24 @@ export default function MapPage() {
           </div>
         </div>
 
-        {selected ? (
-          <CompanyPanel c={selected} me={me} onClose={() => select(null)} />
-        ) : (
+        {panel || (
           <div className="map-list">
             <button type="button" className="map-list-head" onClick={() => setSheetOpen(!sheetOpen)} aria-expanded={sheetOpen}>
               <span className="sheet-grip" aria-hidden="true" />
-              <span>{loading && !data ? "Loading companies…" : `${companies.length} verified compan${companies.length === 1 ? "y" : "ies"}${me ? " · nearest first" : ""}`}</span>
+              <span>{loading && !data ? "Loading companies…" : `${companies.length} verified on InternConnect${listPlaces.length ? ` · ${listPlaces.length} other offices in view` : ""}`}</span>
             </button>
             {error ? <ErrorState error={error} retry={reload} /> : (
               <div className="map-list-body">
-                {companies.map((c) => <CompanyRow key={c.id} c={c} me={me} onClick={() => { select(c.slug); setSheetOpen(false); }} />)}
-                {data && !companies.length && (
-                  <div className="p-4 text-center small text-muted">
-                    <i className="bi bi-geo fs-3 d-block mb-2" />
-                    No verified companies match these filters yet.
-                  </div>
+                {companies.map((c) => <CompanyRow key={c.id} c={c} me={me} onClick={() => select({ kind: "company", id: c.id })} />)}
+                {data && !companies.length && <div className="p-3 small text-muted">No verified companies match these filters yet.</div>}
+                {listPlaces.length > 0 && (
+                  <>
+                    <div className="map-list-section">Other offices in this area <span>· not on InternConnect yet</span></div>
+                    {listPlaces.map((p) => <PlaceRow key={p.id} p={p} me={me} onClick={() => select({ kind: "place", id: p.id })} />)}
+                  </>
+                )}
+                {!params.hiring && zoom < PLACES_MIN_ZOOM && (
+                  <div className="p-3 small text-muted"><i className="bi bi-zoom-in me-1" />Zoom into a city to also see other real offices from OpenStreetMap.</div>
                 )}
               </div>
             )}
@@ -166,10 +487,12 @@ export default function MapPage() {
         )}
       </aside>
       <div className="map-main">
-        <CompanyMap companies={companies} selectedId={selected?.id || null} onSelect={(id) => {
-          const c = companies.find((x) => x.id === id);
-          if (c) select(c.slug);
-        }} me={me} fitKey={`${params.q}|${params.category}|${params.hiring}|${!!data}|${me ? "me" : ""}`} />
+        <ExploreMap
+          companies={companies} places={allPlaces} selection={selection} me={me} route={route} styleKey={styleKey} tilt={tilt}
+          onSelect={(s) => select(s)} onViewport={onViewport}
+          fitKey={`${params.q}|${params.category}|${params.hiring}|${!!data}|${me ? "me" : ""}`}
+        />
+        <MapControls styleKey={styleKey} setStyleKey={setStyleKey} tilt={tilt} setTilt={setTilt} />
       </div>
     </div>
   );

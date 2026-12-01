@@ -1,0 +1,58 @@
+import io
+import json
+from unittest import mock
+
+from .helpers import BaseTestCase
+
+PHOTON = {"features": [
+    {"geometry": {"coordinates": [77.6245, 12.9352]},
+     "properties": {"name": "Koramangala", "district": "Koramangala", "city": "Bengaluru", "state": "Karnataka",
+                    "osm_value": "suburb"}},
+    {"geometry": {"coordinates": [77.6, 12.9]}, "properties": {}},  # unnamed -> skipped
+]}
+OSRM = {"code": "Ok", "routes": [{"distance": 5321.4, "duration": 900.2,
+        "geometry": {"type": "LineString", "coordinates": [[77.59, 12.97], [77.62, 12.93]]},
+        "legs": [{"steps": [
+            {"name": "MG Road", "distance": 400, "duration": 60, "maneuver": {"type": "depart", "bearing_after": 92}},
+            {"name": "Hosur Road", "distance": 4900, "duration": 830, "maneuver": {"type": "turn", "modifier": "slight right"}},
+            {"name": "", "distance": 0, "duration": 0, "maneuver": {"type": "roundabout", "exit": 2}},
+            {"name": "", "distance": 0, "duration": 0, "maneuver": {"type": "arrive", "modifier": "left"}},
+        ]}]}]}
+
+
+def fake(payload):
+    return mock.patch("urllib.request.urlopen", return_value=io.BytesIO(json.dumps(payload).encode()))
+
+
+class GeoTests(BaseTestCase):
+    def test_search_normalises_and_caches(self):
+        with fake(PHOTON) as m:
+            r = self.client.get(self.url("/geo/search/?q=koramangala"))
+            self.client.get(self.url("/geo/search/?q=koramangala"))
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()["results"], [{"name": "Koramangala", "label": "Bengaluru, Karnataka",
+                                                "lat": 12.9352, "lng": 77.6245, "type": "suburb"}])
+        self.assertEqual(m.call_count, 1)
+        url = m.call_args[0][0].full_url
+        self.assertIn("photon.komoot.io", url)
+        self.assertIn("bbox=68.0%2C6.0%2C97.5%2C37.6", url)
+        self.assertEqual(self.client.get(self.url("/geo/search/?q=ab")).json()["results"], [])
+
+    def test_route_with_turn_by_turn_steps(self):
+        with fake(OSRM) as m:
+            r = self.client.get(self.url("/geo/route/?from=12.97,77.59&to=12.93,77.62&mode=bike"))
+        self.assertEqual(r.status_code, 200, r.content)
+        d = r.json()
+        self.assertEqual((d["distance_m"], d["duration_s"], d["mode"]), (5321, 900, "bike"))
+        self.assertEqual([s["instruction"] for s in d["steps"]], [
+            "Head east on MG Road", "Turn slight right onto Hosur Road",
+            "At the roundabout, take the 2nd exit", "Arrive at your destination, on the left"])
+        self.assertIn("routed-bike/route/v1/driving/77.59,12.97;77.62,12.93", m.call_args[0][0].full_url)
+
+    def test_route_validation_and_outage(self):
+        self.assertEqual(self.client.get(self.url("/geo/route/?from=51.5,-0.1&to=12.93,77.62")).status_code, 400)
+        self.assertEqual(self.client.get(self.url("/geo/route/?from=12.97,77.59&to=12.93,77.62&mode=jet")).status_code, 400)
+        with fake({"code": "NoRoute", "routes": []}):
+            self.assertEqual(self.client.get(self.url("/geo/route/?from=12.97,77.59&to=12.9,77.6")).status_code, 400)
+        with mock.patch("urllib.request.urlopen", side_effect=OSError("down")):
+            self.assertEqual(self.client.get(self.url("/geo/route/?from=12.97,77.59&to=12.8,77.6")).status_code, 503)

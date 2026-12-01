@@ -1,0 +1,197 @@
+"""Place search and turn-by-turn routes for the map, proxied through the API.
+
+Why proxy instead of calling the services from the browser:
+- one place to rate-limit and cache (the free OpenStreetMap services allow ~1 request/second),
+- providers that need a secret key can be swapped in via environment variables,
+- the browser never talks to third parties directly (simpler CSP, no user IPs shared).
+
+Defaults: Photon (komoot) for search, FOSSGIS OSRM (routing.openstreetmap.de) for routes.
+Both are free community services meant for moderate use; for heavy traffic point
+GEOCODER_URL / ROUTER_URL at your own Photon / OSRM servers or a paid provider.
+"""
+import hashlib
+import json
+import logging
+import urllib.error
+import urllib.parse
+import urllib.request
+
+from django.conf import settings
+from django.core.cache import cache
+from rest_framework.decorators import api_view, permission_classes, throttle_classes
+from rest_framework.exceptions import APIException, ValidationError
+from rest_framework.permissions import AllowAny
+from rest_framework.response import Response
+from rest_framework.throttling import SimpleRateThrottle
+
+logger = logging.getLogger(__name__)
+INDIA_BBOX = (68.0, 6.0, 97.5, 37.6)  # west, south, east, north
+MODES = {"car", "bike", "foot"}
+
+
+class GeoThrottle(SimpleRateThrottle):
+    scope = "geo"
+
+    def get_cache_key(self, request, view):
+        ident = request.user.pk if request.user.is_authenticated else self.get_ident(request)
+        return self.cache_format % {"scope": self.scope, "ident": ident}
+
+
+class GeoUnavailable(APIException):
+    status_code = 503
+    default_detail = "Maps service is busy. Please try again in a moment."
+
+
+def _fetch(url):
+    req = urllib.request.Request(url, headers={"User-Agent": f"InternConnect/1.0 (+{settings.FRONTEND_URL})",
+                                               "Accept": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=8) as r:
+            return json.load(r)
+    except urllib.error.HTTPError as exc:
+        if exc.code == 400:  # OSRM answers 400 for "no route" style errors with a JSON body
+            try:
+                return json.load(exc)
+            except Exception:
+                pass
+        logger.warning("geo service error %s for %s", exc.code, url.split("?")[0])
+        raise GeoUnavailable()
+    except Exception as exc:
+        logger.warning("geo service unreachable: %s", exc)
+        raise GeoUnavailable()
+
+
+def _cached(key, seconds, fn):
+    key = "geo:" + hashlib.sha256(key.encode()).hexdigest()
+    hit = cache.get(key)
+    if hit is not None:
+        return hit
+    value = fn()
+    cache.set(key, value, seconds)
+    return value
+
+
+def _coord(raw, name):
+    try:
+        lat, lng = (float(x) for x in (raw or "").split(","))
+    except ValueError:
+        raise ValidationError({name: "Use lat,lng."})
+    w, s, e, n = INDIA_BBOX
+    if not (s <= lat <= n and w <= lng <= e):
+        raise ValidationError({name: "Only places in India are supported."})
+    return round(lat, 5), round(lng, 5)
+
+
+# ------------------------------------------------------------------ search
+
+def _label(p):
+    street = " ".join(filter(None, [p.get("housenumber"), p.get("street")]))
+    parts = [street, p.get("district") or p.get("locality"), p.get("city"), p.get("state")]
+    seen, out = set(), []
+    for part in parts:
+        if part and part != p.get("name") and part not in seen:
+            seen.add(part)
+            out.append(part)
+    return ", ".join(out)
+
+
+@api_view(["GET"])
+@permission_classes([AllowAny])
+@throttle_classes([GeoThrottle])
+def search(request):
+    q = (request.query_params.get("q") or "").strip()[:120]
+    if len(q) < 3:
+        return Response({"results": []})
+    params = {"q": q, "limit": 6, "lang": "en", "bbox": ",".join(map(str, INDIA_BBOX))}
+    near = request.query_params.get("near")
+    if near:
+        lat, lng = _coord(near, "near")
+        params.update({"lat": lat, "lon": lng})
+    url = f"{settings.GEOCODER_URL}?{urllib.parse.urlencode(params)}"
+
+    def run():
+        data = _fetch(url)
+        results = []
+        for f in data.get("features", [])[:6]:
+            p, (lng_, lat_) = f.get("properties", {}), f["geometry"]["coordinates"][:2]
+            name = p.get("name") or " ".join(filter(None, [p.get("housenumber"), p.get("street")])) or p.get("city")
+            if not name:
+                continue
+            results.append({"name": name, "label": _label(p), "lat": lat_, "lng": lng_,
+                            "type": p.get("osm_value") or p.get("type") or ""})
+        return results
+
+    return Response({"results": _cached(url, 60 * 60 * 24, run)})
+
+
+# ------------------------------------------------------------------ route
+
+def _instruction(step):
+    m = step.get("maneuver", {})
+    kind, mod, name = m.get("type", ""), (m.get("modifier") or "").replace("_", " "), step.get("name") or ""
+    onto = f" onto {name}" if name else ""
+    if kind == "depart":
+        return f"Head {_heading(m.get('bearing_after'))}" + (f" on {name}" if name else "")
+    if kind == "arrive":
+        return "Arrive at your destination" + (f", on the {mod}" if mod in ("left", "right") else "")
+    if kind in ("roundabout", "rotary", "roundabout turn"):
+        exit_ = m.get("exit")
+        return f"At the roundabout, take the {_ordinal(exit_)} exit{onto}" if exit_ else f"Go through the roundabout{onto}"
+    if kind in ("turn", "end of road"):
+        if mod == "straight":
+            return f"Continue straight{onto}"
+        if mod == "uturn":
+            return "Make a U-turn" + onto
+        return f"Turn {mod}{onto}"
+    if kind in ("on ramp", "off ramp"):
+        return f"Take the ramp{(' on the ' + mod) if mod else ''}{onto}"
+    if kind == "fork":
+        return f"Keep {mod or 'ahead'} at the fork{onto}"
+    if kind == "merge":
+        return f"Merge{(' ' + mod) if mod else ''}{onto}"
+    if kind in ("new name", "continue", "notification"):
+        return f"Continue{(' ' + mod) if mod and mod != 'straight' else ''}{onto}"
+    return f"Continue{onto}"
+
+
+def _heading(b):
+    if b is None:
+        return "ahead"
+    return ["north", "northeast", "east", "southeast", "south", "southwest", "west", "northwest"][int((b + 22.5) % 360 // 45)]
+
+
+def _ordinal(n):
+    return {1: "1st", 2: "2nd", 3: "3rd"}.get(n, f"{n}th")
+
+
+@api_view(["GET"])
+@permission_classes([AllowAny])
+@throttle_classes([GeoThrottle])
+def route(request):
+    o = _coord(request.query_params.get("from"), "from")
+    d = _coord(request.query_params.get("to"), "to")
+    mode = request.query_params.get("mode", "car")
+    if mode not in MODES:
+        raise ValidationError({"mode": "Use car, bike or foot."})
+    coords = f"{o[1]},{o[0]};{d[1]},{d[0]}"
+    url = settings.ROUTER_URL.format(mode=mode, coords=coords) + "?overview=full&geometries=geojson&steps=true"
+
+    def run():
+        data = _fetch(url)
+        if data.get("code") != "Ok" or not data.get("routes"):
+            return {"error": "No route found between these points."}
+        r = data["routes"][0]
+        steps = []
+        for leg in r.get("legs", []):
+            for s in leg.get("steps", []):
+                steps.append({"instruction": _instruction(s), "distance_m": round(s.get("distance", 0)),
+                              "duration_s": round(s.get("duration", 0)),
+                              "type": s.get("maneuver", {}).get("type", ""),
+                              "modifier": s.get("maneuver", {}).get("modifier", "")})
+        return {"distance_m": round(r["distance"]), "duration_s": round(r["duration"]), "mode": mode,
+                "geometry": r["geometry"], "steps": steps}
+
+    result = _cached(url, 60 * 30, run)
+    if "error" in result:
+        raise ValidationError({"detail": result["error"]})
+    return Response(result)

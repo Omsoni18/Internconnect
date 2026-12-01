@@ -1,129 +1,210 @@
-// Leaflet maps. This module (and Leaflet itself) is only loaded by pages that show a map.
-import L from "leaflet";
-import "leaflet.markercluster";
-import "leaflet/dist/leaflet.css";
-import "leaflet.markercluster/dist/MarkerCluster.css";
+// Vector maps (MapLibre GL). This module is code-split: only pages that show a map load it.
+import maplibregl, { type GeoJSONSource, type Map as MLMap, type Marker } from "maplibre-gl";
+import "maplibre-gl/dist/maplibre-gl.css";
 import { useEffect, useRef } from "react";
 import { mediaUrl } from "../lib/api";
 import { initials } from "../lib/format";
-import { INDIA_CENTER, TILE_ATTRIBUTION, TILE_URL, type LatLng, type MapCompany, type MapLocation } from "../lib/maps";
+import { INDIA_CENTER, styleFor, type LatLng, type MapCompany, type MapLocation, type MapPlace, type MapStyleKey, type Route, type Selection } from "../lib/maps";
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]!);
+const isMobile = () => window.innerWidth < 992;
 
-function baseMap(el: HTMLElement, opts: L.MapOptions = {}) {
-  const map = L.map(el, { zoomControl: false, attributionControl: true, ...opts }).setView([INDIA_CENTER.lat, INDIA_CENTER.lng], 5);
-  L.tileLayer(TILE_URL, { attribution: TILE_ATTRIBUTION, maxZoom: 19 }).addTo(map);
-  L.control.zoom({ position: "bottomright" }).addTo(map);
-  // Keep tiles correct when the container changes size (panels opening, rotation...).
-  const ro = new ResizeObserver(() => map.invalidateSize());
-  ro.observe(el);
-  map.on("unload", () => ro.disconnect());
+function createMap(el: HTMLElement, opts: { style?: MapStyleKey; center?: LatLng; zoom?: number; cooperative?: boolean; fullscreen?: boolean } = {}) {
+  const c = opts.center || INDIA_CENTER;
+  const map = new maplibregl.Map({
+    container: el,
+    style: styleFor(opts.style || "streets") as any,
+    center: [c.lng, c.lat],
+    zoom: opts.zoom ?? 4.2,
+    maxPitch: 70,
+    attributionControl: { compact: true },
+    cooperativeGestures: opts.cooperative,
+  });
+  map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), "bottom-right");
+  map.addControl(new maplibregl.ScaleControl({ unit: "metric" }), "bottom-left");
+  if (opts.fullscreen) map.addControl(new maplibregl.FullscreenControl(), "bottom-right");
   return map;
 }
 
-function companyIcon(c: { name: string; logo: string | null; open_count?: number }, active = false) {
-  const logo = c.logo ? `<img src="${esc(mediaUrl(c.logo) || "")}" alt="" />` : `<span>${esc(initials(c.name))}</span>`;
-  const badge = c.open_count ? `<b class="map-pin-count">${c.open_count}</b>` : "";
-  return L.divIcon({
-    className: "",
-    html: `<div class="map-pin${active ? " active" : ""}">${logo}${badge}</div>`,
-    iconSize: [44, 52],
-    iconAnchor: [22, 52],
-  });
+function pinEl(html: string, cls = "") {
+  const el = document.createElement("div");
+  el.className = `map-marker ${cls}`;
+  el.innerHTML = html;
+  return el;
 }
 
-const pickerIcon = L.divIcon({ className: "", html: '<div class="map-pin active"><i class="bi bi-building"></i></div>', iconSize: [44, 52], iconAnchor: [22, 52] });
+function companyPinHtml(c: { name: string; logo?: string | null; open_count?: number }) {
+  const logo = c.logo ? `<img src="${esc(mediaUrl(c.logo) || "")}" alt="" />` : `<span>${esc(initials(c.name))}</span>`;
+  const badge = c.open_count ? `<b class="map-pin-count">${c.open_count}</b>` : "";
+  return `<div class="map-pin">${logo}${badge}</div><div class="map-label">${esc(c.name)}</div>`;
+}
 
-const userIcon = L.divIcon({ className: "", html: '<div class="map-me" aria-label="You are here"></div>', iconSize: [20, 20], iconAnchor: [10, 10] });
+const placePinHtml = (p: { name: string }) => `<div class="map-dot"><i class="bi bi-building"></i></div><div class="map-label">${esc(p.name)}</div>`;
 
 // ------------------------------------------------------------------ explore map
 
-export function CompanyMap({ companies, selectedId, onSelect, me, fitKey }: {
+export function ExploreMap({ companies, places, selection, onSelect, me, fitKey, route, styleKey, tilt, onViewport }: {
   companies: MapCompany[];
-  selectedId: string | null;
-  onSelect: (id: string) => void;
+  places: MapPlace[];
+  selection: Selection;
+  onSelect: (s: NonNullable<Selection>) => void;
   me: LatLng | null;
-  /** change this to re-fit the map to the current results (e.g. when filters change) */
+  /** change to re-fit the map to the company results (e.g. when filters change) */
   fitKey: string;
+  route: Route | null;
+  styleKey: MapStyleKey;
+  tilt: boolean;
+  onViewport: (bbox: [number, number, number, number], zoom: number) => void;
 }) {
   const el = useRef<HTMLDivElement>(null);
-  const map = useRef<L.Map | null>(null);
-  const cluster = useRef<L.MarkerClusterGroup | null>(null);
-  const markers = useRef(new Map<string, L.Marker>());
-  const meMarker = useRef<L.Marker | null>(null);
-  const onSelectRef = useRef(onSelect);
-  onSelectRef.current = onSelect;
+  const map = useRef<MLMap | null>(null);
+  const markers = useRef(new Map<string, Marker>());
+  const meMarker = useRef<Marker | null>(null);
+  const data = useRef<any>({ type: "FeatureCollection", features: [] });
+  const routeData = useRef<any>({ type: "FeatureCollection", features: [] });
+  const selKey = selection ? `${selection.kind}:${selection.id}` : "";
+  const live = useRef({ onSelect, onViewport, selKey });
+  live.current = { onSelect, onViewport, selKey };
+
+  const addLayers = (m: MLMap) => {
+    if (!m.getSource("points")) {
+      m.addSource("points", {
+        type: "geojson", data: data.current, cluster: true, clusterRadius: 48, clusterMaxZoom: 15,
+        clusterProperties: { joined: ["+", ["case", ["==", ["get", "kind"], "company"], 1, 0]] },
+      });
+      // Invisible layer so the clustered source loads; the visible pins are HTML markers.
+      m.addLayer({ id: "points-hit", type: "circle", source: "points", paint: { "circle-radius": 1, "circle-opacity": 0 } });
+    }
+    if (!m.getSource("route")) {
+      m.addSource("route", { type: "geojson", data: routeData.current });
+      m.addLayer({ id: "route-casing", type: "line", source: "route", layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": "#1a56b8", "line-width": 9 } });
+      m.addLayer({ id: "route-line", type: "line", source: "route", layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": "#4b8bf5", "line-width": 5.5 } });
+    }
+  };
+
+  const syncMarkers = () => {
+    const m = map.current;
+    if (!m || !m.getSource("points") || !m.isSourceLoaded("points")) return;
+    const seen = new Set<string>();
+    for (const f of m.querySourceFeatures("points")) {
+      const p = f.properties as any;
+      const [lng, lat] = (f.geometry as any).coordinates as [number, number];
+      const key = p.cluster ? `cluster:${p.cluster_id}` : `${p.kind}:${p.id}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      if (markers.current.has(key)) continue;
+      let node: HTMLElement;
+      if (p.cluster) {
+        const n = p.point_count as number;
+        node = pinEl(`<div class="map-cluster ${p.joined ? "has-joined" : ""}">${n >= 1000 ? `${Math.round(n / 100) / 10}k` : n}</div>`);
+        node.addEventListener("click", async () => {
+          const z = await (m.getSource("points") as GeoJSONSource).getClusterExpansionZoom(p.cluster_id);
+          m.easeTo({ center: [lng, lat], zoom: Math.min(z + 0.3, 17) });
+        });
+      } else {
+        node = pinEl(p.kind === "company" ? companyPinHtml(p) : placePinHtml(p), p.kind === "company" ? "is-company" : "is-place");
+        node.setAttribute("role", "button");
+        node.setAttribute("tabindex", "0");
+        node.setAttribute("aria-label", p.name);
+        const pick = (e: Event) => { e.stopPropagation(); live.current.onSelect({ kind: p.kind, id: p.id }); };
+        node.addEventListener("click", pick);
+        node.addEventListener("keydown", (e) => { if ((e as KeyboardEvent).key === "Enter") pick(e); });
+        if (key === live.current.selKey) node.classList.add("active");
+      }
+      markers.current.set(key, new maplibregl.Marker({ element: node, anchor: p.cluster ? "center" : "bottom" }).setLngLat([lng, lat]).addTo(m));
+    }
+    for (const [key, mk] of markers.current) {
+      if (!seen.has(key)) { mk.remove(); markers.current.delete(key); }
+    }
+  };
 
   useEffect(() => {
-    const m = baseMap(el.current!);
-    cluster.current = L.markerClusterGroup({
-      showCoverageOnHover: false,
-      maxClusterRadius: 50,
-      spiderfyOnMaxZoom: true,
-      iconCreateFunction: (cl) => L.divIcon({
-        className: "",
-        html: `<div class="map-cluster">${cl.getChildCount()}</div>`,
-        iconSize: [42, 42],
-      }),
-    }).addTo(m);
+    const m = createMap(el.current!, { fullscreen: true, style: styleKey });
     map.current = m;
-    return () => { m.remove(); map.current = null; markers.current.clear(); };
+    m.on("style.load", () => { addLayers(m); syncMarkers(); });
+    m.on("data", (e: any) => { if (e.sourceId === "points" && e.isSourceLoaded) syncMarkers(); });
+    m.on("moveend", () => {
+      syncMarkers();
+      el.current?.classList.toggle("show-labels", m.getZoom() >= 14.5);
+      const b = m.getBounds();
+      live.current.onViewport([b.getWest(), b.getSouth(), b.getEast(), b.getNorth()], m.getZoom());
+    });
+    const ro = new ResizeObserver(() => m.resize());
+    ro.observe(el.current!);
+    return () => { ro.disconnect(); markers.current.clear(); m.remove(); map.current = null; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // (Re)build markers when the result set changes.
   useEffect(() => {
-    const cl = cluster.current!;
-    cl.clearLayers();
-    markers.current.clear();
-    for (const c of companies) {
-      const mk = L.marker([c.location.lat, c.location.lng], { icon: companyIcon(c, c.id === selectedId), title: c.name, keyboard: true, riseOnHover: true });
-      mk.on("click", () => onSelectRef.current(c.id));
-      markers.current.set(c.id, mk);
-      cl.addLayer(mk);
+    data.current = {
+      type: "FeatureCollection",
+      features: [
+        ...companies.map((c) => ({ type: "Feature", geometry: { type: "Point", coordinates: [c.location.lng, c.location.lat] },
+          properties: { kind: "company", id: c.id, name: c.name, logo: c.logo || "", open_count: c.open_count } })),
+        ...places.map((p) => ({ type: "Feature", geometry: { type: "Point", coordinates: [p.location.lng, p.location.lat] },
+          properties: { kind: "place", id: p.id, name: p.name } })),
+      ],
+    };
+    const src = map.current?.getSource("points") as GeoJSONSource | undefined;
+    if (src) {
+      markers.current.forEach((mk) => mk.remove());
+      markers.current.clear();
+      src.setData(data.current);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [companies]);
+  }, [companies, places]);
 
-  // Fit to results when the filters change.
   useEffect(() => {
     const m = map.current!;
     if (!companies.length) return;
-    const b = L.latLngBounds(companies.map((c) => [c.location.lat, c.location.lng] as [number, number]));
-    if (me) b.extend([me.lat, me.lng]);
-    const mobile = window.innerWidth < 992;
-    m.fitBounds(b.pad(0.1), mobile
-      ? { maxZoom: 13, paddingTopLeft: [24, 150], paddingBottomRight: [24, 90] }
-      : { maxZoom: 13, padding: [40, 40] });
+    const b = new maplibregl.LngLatBounds();
+    companies.forEach((c) => b.extend([c.location.lng, c.location.lat]));
+    if (me) b.extend([me.lng, me.lat]);
+    m.fitBounds(b, { padding: isMobile() ? { top: 150, bottom: 110, left: 30, right: 30 } : 70, maxZoom: 13, duration: 600 });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fitKey]);
 
-  // Highlight and reveal the selected company.
   useEffect(() => {
-    markers.current.forEach((mk, id) => {
-      const c = companies.find((x) => x.id === id);
-      if (c) mk.setIcon(companyIcon(c, id === selectedId));
-      mk.setZIndexOffset(id === selectedId ? 1000 : 0);
-    });
-    const mk = selectedId ? markers.current.get(selectedId) : null;
-    if (mk && cluster.current) {
-      cluster.current.zoomToShowLayer(mk, () => {
-        const m = map.current;
-        if (!m) return;
-        // On phones the details sheet covers the lower ~60% of the map: keep the pin visible above it.
-        const offset = window.innerWidth < 992 ? m.getSize().y * 0.28 : 0;
-        const pt = m.project(mk.getLatLng()).add([0, offset]);
-        m.panTo(m.unproject(pt), { animate: true });
-      });
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedId]);
-
-  // "You are here" dot.
-  useEffect(() => {
+    markers.current.forEach((mk, key) => mk.getElement().classList.toggle("active", key === selKey));
+    if (!selection || route) return;
+    const item = selection.kind === "company" ? companies.find((c) => c.id === selection.id) : places.find((p) => p.id === selection.id);
+    if (!item) return;
     const m = map.current!;
+    m.easeTo({
+      center: [item.location.lng, item.location.lat],
+      zoom: Math.max(m.getZoom(), item.location.precise ? 15.5 : 11),
+      padding: isMobile() ? { top: 110, bottom: m.getContainer().clientHeight * 0.55, left: 0, right: 0 } : { top: 0, bottom: 0, left: 0, right: 0 },
+      duration: 700,
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selKey]);
+
+  useEffect(() => {
+    routeData.current = route
+      ? { type: "FeatureCollection", features: [{ type: "Feature", geometry: route.geometry, properties: {} }] }
+      : { type: "FeatureCollection", features: [] };
+    const m = map.current!;
+    (m.getSource("route") as GeoJSONSource | undefined)?.setData(routeData.current);
+    if (route) {
+      const b = new maplibregl.LngLatBounds();
+      route.geometry.coordinates.forEach((c) => b.extend(c));
+      m.fitBounds(b, { padding: isMobile() ? { top: 120, bottom: m.getContainer().clientHeight * 0.5, left: 40, right: 40 } : 80, duration: 700 });
+    }
+  }, [route]);
+
+  useEffect(() => {
     meMarker.current?.remove();
-    meMarker.current = me ? L.marker([me.lat, me.lng], { icon: userIcon, interactive: false, zIndexOffset: 2000 }).addTo(m) : null;
+    meMarker.current = me ? new maplibregl.Marker({ element: pinEl('<div class="map-me" aria-label="You are here"></div>') }).setLngLat([me.lng, me.lat]).addTo(map.current!) : null;
   }, [me]);
+
+  const firstStyle = useRef(true);
+  useEffect(() => {
+    if (firstStyle.current) { firstStyle.current = false; return; }
+    map.current?.setStyle(styleFor(styleKey) as any, { diff: false });
+  }, [styleKey]);
+
+  useEffect(() => {
+    map.current?.easeTo({ pitch: tilt ? 60 : 0, bearing: tilt ? -17 : 0, duration: 800 });
+  }, [tilt]);
 
   return <div ref={el} className="map-canvas" role="region" aria-label="Map of companies" />;
 }
@@ -134,10 +215,9 @@ export function CompanyPinMap({ company, height = 220 }: { company: { name: stri
   const el = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const { lat, lng, precise } = company.location;
-    const m = baseMap(el.current!, { scrollWheelZoom: false, dragging: !L.Browser.mobile, tapHold: false } as L.MapOptions);
-    m.setView([lat, lng], precise ? 15 : 11);
-    if (precise) L.marker([lat, lng], { icon: companyIcon(company, true), title: company.name }).addTo(m);
-    else L.circle([lat, lng], { radius: 4000, color: "#17396d", weight: 1, fillColor: "#17396d", fillOpacity: 0.08 }).addTo(m);
+    const m = createMap(el.current!, { center: { lat, lng }, zoom: precise ? 15.5 : 11, cooperative: true });
+    const node = precise ? pinEl(companyPinHtml(company), "is-company active") : pinEl('<div class="map-area"></div>');
+    new maplibregl.Marker({ element: node, anchor: precise ? "bottom" : "center" }).setLngLat([lng, lat]).addTo(m);
     return () => { m.remove(); };
   }, [company]);
   return <div ref={el} className="map-canvas rounded-3" style={{ height }} role="img" aria-label={`Map showing ${company.name}`} />;
@@ -147,16 +227,16 @@ export function CompanyPinMap({ company, height = 220 }: { company: { name: stri
 
 export function PinPicker({ value, center, onChange }: { value: LatLng | null; center: LatLng | null; onChange: (v: LatLng) => void }) {
   const el = useRef<HTMLDivElement>(null);
-  const map = useRef<L.Map | null>(null);
-  const marker = useRef<L.Marker | null>(null);
+  const map = useRef<MLMap | null>(null);
+  const marker = useRef<Marker | null>(null);
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
+  const round = (n: number) => +n.toFixed(6);
 
   useEffect(() => {
-    const m = baseMap(el.current!, { scrollWheelZoom: false } as L.MapOptions);
     const start = value || center;
-    if (start) m.setView([start.lat, start.lng], value ? 16 : 12);
-    m.on("click", (e: L.LeafletMouseEvent) => onChangeRef.current({ lat: +e.latlng.lat.toFixed(6), lng: +e.latlng.lng.toFixed(6) }));
+    const m = createMap(el.current!, { center: start || undefined, zoom: value ? 16 : start ? 12 : 4.2, cooperative: true });
+    m.on("click", (e) => onChangeRef.current({ lat: round(e.lngLat.lat), lng: round(e.lngLat.lng) }));
     map.current = m;
     return () => { m.remove(); map.current = null; marker.current = null; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -166,22 +246,22 @@ export function PinPicker({ value, center, onChange }: { value: LatLng | null; c
     const m = map.current!;
     if (!value) { marker.current?.remove(); marker.current = null; return; }
     if (!marker.current) {
-      marker.current = L.marker([value.lat, value.lng], { draggable: true, icon: pickerIcon, title: "Drag to adjust" }).addTo(m);
+      marker.current = new maplibregl.Marker({ element: pinEl('<div class="map-pin"><i class="bi bi-building"></i></div>', "is-company active"), draggable: true, anchor: "bottom" })
+        .setLngLat([value.lng, value.lat]).addTo(m);
       marker.current.on("dragend", () => {
-        const p = marker.current!.getLatLng();
-        onChangeRef.current({ lat: +p.lat.toFixed(6), lng: +p.lng.toFixed(6) });
+        const p = marker.current!.getLngLat();
+        onChangeRef.current({ lat: round(p.lat), lng: round(p.lng) });
       });
     } else {
-      marker.current.setLatLng([value.lat, value.lng]);
+      marker.current.setLngLat([value.lng, value.lat]);
     }
-    if (!m.getBounds().pad(-0.1).contains([value.lat, value.lng])) m.setView([value.lat, value.lng], Math.max(m.getZoom(), 15));
+    if (!m.getBounds().contains([value.lng, value.lat])) m.easeTo({ center: [value.lng, value.lat], zoom: Math.max(m.getZoom(), 16) });
   }, [value]);
 
-  // Re-centre on the chosen city while there's no pin yet.
   useEffect(() => {
-    if (!value && center && map.current) map.current.setView([center.lat, center.lng], 12);
+    if (!value && center && map.current) map.current.easeTo({ center: [center.lng, center.lat], zoom: 12 });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [center?.lat, center?.lng]);
 
-  return <div ref={el} className="map-canvas rounded-3 pin-picker" style={{ height: 300 }} role="application" aria-label="Click the map to place your office pin" />;
+  return <div ref={el} className="map-canvas rounded-3 pin-picker" style={{ height: 320 }} role="application" aria-label="Click the map to place your office pin" />;
 }

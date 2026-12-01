@@ -144,3 +144,57 @@ class Review(UUIDModel):
 
     def __str__(self):
         return f"{self.rating}★ {self.company}"
+
+
+class CompanyPlace(UUIDModel):
+    """A real office imported from OpenStreetMap that hasn't joined InternConnect.
+
+    Shown on the map as "Not on InternConnect yet" with no internships, ratings or reviews.
+    A company account can claim it; once an admin approves, the listing is hidden and the
+    company's own profile (with its real listings and reviews) takes its place.
+    Data © OpenStreetMap contributors, ODbL.
+    """
+
+    osm_type = models.CharField(max_length=8)  # node / way / relation
+    osm_id = models.BigIntegerField()
+    name = models.CharField(max_length=200, db_index=True)
+    kind = models.CharField(max_length=60, blank=True, help_text="OSM tag value, e.g. it, lawyer, hospital")
+    category = models.ForeignKey("internships.Category", on_delete=models.SET_NULL, null=True, blank=True,
+                                 related_name="places")
+    city = models.ForeignKey("core.City", on_delete=models.SET_NULL, null=True, blank=True, related_name="places")
+    address = models.CharField(max_length=255, blank=True)
+    website = models.URLField(blank=True)
+    latitude = models.DecimalField(max_digits=9, decimal_places=6)
+    longitude = models.DecimalField(max_digits=9, decimal_places=6)
+    claimed_by = models.ForeignKey(CompanyProfile, on_delete=models.SET_NULL, null=True, blank=True,
+                                   related_name="claimed_places")
+    is_hidden = models.BooleanField(default=False, help_text="Hide from the map (closed, wrong, or claimed).")
+
+    class Meta:
+        ordering = ["name"]
+        constraints = [models.UniqueConstraint(fields=["osm_type", "osm_id"], name="uniq_osm_object")]
+        indexes = [models.Index(fields=["latitude", "longitude"])]
+
+    def __str__(self):
+        return self.name
+
+
+class PlaceClaim(UUIDModel):
+    class Status(models.TextChoices):
+        PENDING = "pending", "Pending review"
+        APPROVED = "approved", "Approved"
+        REJECTED = "rejected", "Rejected"
+
+    place = models.ForeignKey(CompanyPlace, on_delete=models.CASCADE, related_name="claims")
+    company = models.ForeignKey(CompanyProfile, on_delete=models.CASCADE, related_name="place_claims")
+    message = models.TextField(max_length=1000, blank=True)
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.PENDING, db_index=True)
+    reviewer_notes = models.TextField(blank=True)
+    reviewed_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+                                    related_name="+")
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        constraints = [models.UniqueConstraint(fields=["place", "company"], condition=models.Q(status="pending"),
+                                               name="one_pending_claim_per_company_place")]

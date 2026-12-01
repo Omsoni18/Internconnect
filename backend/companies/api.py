@@ -25,7 +25,7 @@ from interviews.serializers import InterviewSerializer
 from notifications.models import Notification
 from notifications.services import notify_many
 
-from .models import CompanyProfile, CompanyVerification, Review
+from .models import CompanyPlace, CompanyProfile, CompanyVerification, PlaceClaim, Review
 
 # (min_lat, min_lng, max_lat, max_lng) - generous box around India incl. islands.
 INDIA_BOUNDS = (6.0, 68.0, 37.6, 97.5)
@@ -333,3 +333,77 @@ def map_companies(request):
         })
     from accounts.api import _public_cache
     return _public_cache(Response({"count": len(results), "results": results}), 60)
+
+
+# ------------------------------------------------------------------ unclaimed real offices (OpenStreetMap)
+
+def _place(p, detail=False):
+    d = {"id": p.id, "name": p.name, "kind": p.kind,
+         "category": p.category.name if p.category else None,
+         "category_slug": p.category.slug if p.category else None,
+         "city_name": str(p.city) if p.city else None, "address": p.address,
+         "location": {"lat": float(p.latitude), "lng": float(p.longitude), "precise": True}}
+    if detail:
+        d["website"] = p.website
+    return d
+
+
+def _bbox(request):
+    raw = request.query_params.get("bbox", "")
+    try:
+        w, s, e, n = (float(x) for x in raw.split(","))
+    except ValueError:
+        raise ValidationError({"bbox": "Use bbox=west,south,east,north."})
+    if not (-180 <= w < e <= 180 and -90 <= s < n <= 90):
+        raise ValidationError({"bbox": "Invalid bounding box."})
+    if (e - w) * (n - s) > 4:  # roughly a 200 km square: keep responses small
+        raise ValidationError({"bbox": "Zoom in to see more companies."})
+    return w, s, e, n
+
+
+@api_view(["GET"])
+@permission_classes([AllowAny])
+def places_map(request):
+    """Real offices (not on InternConnect yet) inside the visible map area."""
+    w, s, e, n = _bbox(request)
+    qs = (CompanyPlace.objects.filter(is_hidden=False, claimed_by__isnull=True,
+                                      longitude__gte=w, longitude__lte=e, latitude__gte=s, latitude__lte=n)
+          .select_related("category", "city"))
+    q = (request.query_params.get("q") or "").strip()[:80]
+    if q:
+        qs = qs.filter(Q(name__icontains=q) | Q(category__name__icontains=q))
+    if request.query_params.get("category"):
+        qs = qs.filter(category__slug=request.query_params["category"])
+    limit = 1500
+    rows = list(qs[: limit + 1])
+    from accounts.api import _public_cache
+    return _public_cache(Response({"results": [_place(p) for p in rows[:limit]], "truncated": len(rows) > limit}), 300)
+
+
+@api_view(["GET"])
+@permission_classes([AllowAny])
+def place_detail(request, pk):
+    p = get_object_or_404(CompanyPlace.objects.select_related("category", "city"), pk=pk, is_hidden=False,
+                          claimed_by__isnull=True)
+    d = _place(p, detail=True)
+    d["my_claim"] = None
+    if has_role(request.user, "company"):
+        c = p.claims.filter(company=request.user.company_profile).first()
+        d["my_claim"] = c and {"status": c.status, "status_label": c.get_status_display(), "notes": c.reviewer_notes}
+    return Response(d)
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated, IsCompany])
+def place_claim(request, pk):
+    p = get_object_or_404(CompanyPlace, pk=pk, is_hidden=False, claimed_by__isnull=True)
+    cp = request.user.company_profile
+    if p.claims.filter(company=cp, status=PlaceClaim.Status.PENDING).exists():
+        raise ValidationError({"detail": "Your claim for this office is already being reviewed."})
+    claim = PlaceClaim.objects.create(place=p, company=cp, message=(request.data.get("message") or "").strip()[:1000])
+    audit(request, "place.claim_requested", p, claim=str(claim.pk))
+    admins = get_user_model().objects.filter(Q(is_staff=True) | Q(role="admin"), is_active=True)
+    notify_many(admins, "New company claim to review", f"{cp.name} says it owns “{p.name}” on the map.",
+                link="/staff/claims", kind=Notification.Kind.VERIFICATION, email=False)
+    return Response({"detail": "Claim sent. Our team will check it and update the map, usually within 2 working days.",
+                     "status": claim.status}, status=201)

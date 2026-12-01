@@ -110,7 +110,11 @@ If you don't want Vercel to proxy the API, set `VITE_API_URL=https://<api-host>`
 | `GOOGLE_OAUTH_CLIENT_ID` | `…apps.googleusercontent.com` | Optional |
 | `SMS_BACKEND`, `TWILIO_*` / `MSG91_*` | | Optional; needed for phone login |
 
-**Companies map:** `/map` uses Leaflet with OpenStreetMap tiles by default (no key needed). OSM's tile servers are donated and meant for light use. As traffic grows, set `VITE_MAP_TILE_URL` and `VITE_MAP_TILE_ATTRIBUTION` in Vercel to a commercial provider (MapTiler, Stadia, Mapbox). "Directions" opens Google Maps with no API key. Companies set their office pin in **Company profile**; without one they appear at their city centre, marked approximate.
+**Companies map (`/map`):**
+- *Maps:* MapLibre vector maps from OpenFreeMap (free, no key) with a satellite layer from Esri World Imagery. Override them with `VITE_MAP_STYLE_STREETS`, `VITE_MAP_STYLE_LIGHT`, `VITE_MAP_SATELLITE_TILES` and `VITE_MAP_SATELLITE_ATTRIBUTION` in Vercel (for example MapTiler for both). For commercial production use of Esri imagery, create a free ArcGIS Location Platform account and put your keyed tile URL in `VITE_MAP_SATELLITE_TILES`.
+- *Place search and routes* go through the API (`/api/v1/geo/search/`, `/api/v1/geo/route/`), which caches results and rate-limits callers (`THROTTLE_GEO`, default 30/min). The defaults are Photon (komoot) and the FOSSGIS OSRM server. Both are free community services limited to about 1 request/second and not meant for high-traffic sites. When traffic grows, set `GEOCODER_URL` (Photon-compatible) and `ROUTER_URL` (OSRM-compatible, with `{mode}` and `{coords}` placeholders) to your own servers or a paid provider.
+- *Real offices:* run `python manage.py import_osm_places --all-cities` once in the Render shell. It takes about 15 minutes and imports offices, hospitals, hotels and factories from OpenStreetMap (ODbL). The `internconnect-refresh-places` cron job repeats it monthly. These offices show as "Not on InternConnect yet", with no internships, ratings or reviews. A company can claim one, and admins approve claims at `/staff/claims`.
+- *Directions* opens Google Maps with no API key. Companies set their office pin in **Company profile**.
 
 **Frontend:** see `frontend/.env.example`. Nothing is required in proxy mode. `VITE_API_URL` is only used for direct mode. Only `VITE_*` variables reach the browser, so never put secrets there.
 

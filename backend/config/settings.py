@@ -191,6 +191,7 @@ REST_FRAMEWORK = {
         "user": env("THROTTLE_USER", default="600/min"),
         "auth": env("THROTTLE_AUTH", default="20/min"),
         "otp": env("THROTTLE_OTP", default="6/min"),
+        "geo": env("THROTTLE_GEO", default="30/min"),
     },
     "NUM_PROXIES": env.int("NUM_PROXIES", default=None),
     "DEFAULT_RENDERER_CLASSES": ["rest_framework.renderers.JSONRenderer"],
@@ -241,6 +242,12 @@ EMAIL_VERIFICATION_MAX_AGE = 60 * 60 * 48
 
 # ---------------------------------------------------------------- Google sign-in
 GOOGLE_OAUTH_CLIENT_ID = env("GOOGLE_OAUTH_CLIENT_ID", default="")
+
+# OpenStreetMap Overpass API used by `manage.py import_osm_places` (real offices for the map).
+OVERPASS_URL = env("OVERPASS_URL", default="https://overpass-api.de/api/interpreter")
+# Place search (Photon-compatible) and routing (OSRM-compatible; {mode} = car|bike|foot, {coords} = lng,lat;lng,lat).
+GEOCODER_URL = env("GEOCODER_URL", default="https://photon.komoot.io/api/")
+ROUTER_URL = env("ROUTER_URL", default="https://routing.openstreetmap.de/routed-{mode}/route/v1/driving/{coords}")
 
 # ---------------------------------------------------------------- phone OTP / SMS
 SMS_BACKEND = env("SMS_BACKEND", default="accounts.sms.TwilioSMSBackend")

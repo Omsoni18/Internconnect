@@ -371,3 +371,57 @@ export function AdminAuditLogs() {
     </>
   );
 }
+
+// ------------------------------------------------------------------ map claims
+
+export function AdminClaims() {
+  useDocumentTitle("Map claims");
+  const toast = useToast();
+  const [query, update] = useQueryState();
+  const status = query.status || "pending";
+  const { data, reload } = useApi<Paginated<any>>("/admin/place-claims/", { status, page: query.page });
+  const [notes, setNotes] = useState<Record<string, string>>({});
+  const decide = async (id: string, decision: string) => {
+    try { await api(`/admin/place-claims/${id}/`, { body: { decision, notes: notes[id] || "" } }); toast(`Claim ${decision}d.`); reload(); }
+    catch (e: any) { toast(e.message, "danger"); }
+  };
+  return (
+    <>
+      <h1 className="h3 mb-1">Map claims</h1>
+      <p className="text-muted small">Companies asking to replace a real office (imported from OpenStreetMap) with their InternConnect profile. Check that the account really belongs to that office: same name, website domain, city and verification documents.</p>
+      <PillTabs items={[{ value: "pending", label: "Pending" }, { value: "approved", label: "Approved" }, { value: "rejected", label: "Rejected" }, { value: "all", label: "All" }]} value={status} onChange={(v) => update({ status: v })} />
+      {!data ? <Loading /> : data.results.length ? data.results.map((c) => (
+        <div className="card mb-3" key={c.id}>
+          <div className="card-body">
+            <div className="row g-3">
+              <div className="col-md-6">
+                <div className="small text-muted text-uppercase fw-semibold">Office on the map</div>
+                <div className="fw-semibold">{c.place.name}</div>
+                <div className="small">{[c.place.category, c.place.address, c.place.city].filter(Boolean).join(" · ")}</div>
+                {c.place.website && <div className="small"><a href={c.place.website} target="_blank" rel="noopener noreferrer nofollow">{c.place.website}</a></div>}
+                <a className="small" href={c.place.osm_url} target="_blank" rel="noopener noreferrer">View on OpenStreetMap</a>
+              </div>
+              <div className="col-md-6">
+                <div className="small text-muted text-uppercase fw-semibold">Claimed by</div>
+                <Link className="fw-semibold" to={`/companies/${c.company.slug}`}>{c.company.name}</Link> {c.company.is_verified ? <span className="badge text-bg-success">Verified</span> : <span className="badge text-bg-warning">Not verified</span>}
+                <div className="small">{[c.company.account, c.company.city, c.company.website].filter(Boolean).join(" · ")}</div>
+                {c.message && <div className="small mt-1 fst-italic">“{c.message}”</div>}
+                <div className="small text-muted mt-1">Sent {timeAgo(c.created_at)}</div>
+              </div>
+            </div>
+            {c.status === "pending" ? (
+              <div className="d-flex gap-2 mt-3 flex-wrap align-items-start">
+                <input className="form-control form-control-sm flex-grow-1" style={{ maxWidth: 420 }} placeholder="Notes (required to reject)" value={notes[c.id] || ""} onChange={(e) => setNotes({ ...notes, [c.id]: e.target.value })} aria-label="Reviewer notes" />
+                <button className="btn btn-success btn-sm" onClick={() => decide(c.id, "approve")}>Approve</button>
+                <button className="btn btn-outline-danger btn-sm" onClick={() => decide(c.id, "reject")}>Reject</button>
+              </div>
+            ) : (
+              <div className="small mt-3"><span className={`badge text-bg-${c.status === "approved" ? "success" : "danger"}`}>{c.status_label}</span> {c.reviewer_notes}</div>
+            )}
+          </div>
+        </div>
+      )) : <div className="card"><Empty icon="geo-alt" title="No claims to review" /></div>}
+      {data && <Pagination page={data.page} pages={data.num_pages} onPage={(p) => update({ page: p }, false)} />}
+    </>
+  );
+}

@@ -1,0 +1,100 @@
+import json
+import tempfile
+from io import StringIO
+
+from django.core.management import call_command
+
+from companies.models import CompanyPlace, PlaceClaim
+from notifications.models import Notification
+
+from .helpers import BaseTestCase
+
+OVERPASS = {"elements": [
+    {"type": "node", "id": 101, "lat": 19.0596, "lon": 72.8656,
+     "tags": {"office": "it", "name": "Bandra Software Pvt Ltd", "addr:street": "BKC Road", "addr:city": "Mumbai",
+              "website": "bandrasoft.example"}},
+    {"type": "way", "id": 202, "center": {"lat": 19.0176, "lon": 72.8562},
+     "tags": {"amenity": "hospital", "name": "Dadar General Hospital"}},
+    {"type": "node", "id": 303, "lat": 19.1, "lon": 72.9, "tags": {"office": "it"}},  # no name -> skipped
+    {"type": "node", "id": 404, "lat": 19.1, "lon": 72.9,
+     "tags": {"office": "it", "name": "Closed Co", "disused:office": "it"}},  # disused -> skipped
+    {"type": "node", "id": 505, "lat": 19.1, "lon": 72.9, "tags": {"office": "government", "name": "Ward Office"}},
+]}
+BBOX = "72.7,18.9,73.0,19.3"
+
+
+class PlacesTests(BaseTestCase):
+    def import_file(self, data):
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as fh:
+            json.dump(data, fh)
+        out = StringIO()
+        call_command("import_osm_places", "--city", "Mumbai", "--file", fh.name, stdout=out)
+        return out.getvalue()
+
+    def test_import_maps_categories_and_skips_unusable(self):
+        out = self.import_file(OVERPASS)
+        self.assertIn("2 new", out)
+        it = CompanyPlace.objects.get(osm_id=101)
+        self.assertEqual((it.category.slug, it.kind, it.city, it.website), ("computer-science-it", "it", self.mumbai,
+                                                                           "https://bandrasoft.example"))
+        self.assertIn("BKC Road", it.address)
+        self.assertEqual(CompanyPlace.objects.get(osm_type="way", osm_id=202).category.slug, "healthcare")
+        # Re-import without the hospital: it is hidden, the other is updated, nothing duplicated.
+        out = self.import_file({"elements": OVERPASS["elements"][:1]})
+        self.assertIn("0 new, 1 updated, 1 no longer on OSM", out)
+        self.assertTrue(CompanyPlace.objects.get(osm_id=202).is_hidden)
+        self.assertEqual(CompanyPlace.objects.count(), 2)
+
+    def test_map_api_bbox_and_filters(self):
+        self.import_file(OVERPASS)
+        r = self.client.get(self.url(f"/places/map/?bbox={BBOX}"))
+        self.assertEqual(r.status_code, 200)
+        names = {p["name"] for p in r.json()["results"]}
+        self.assertEqual(names, {"Bandra Software Pvt Ltd", "Dadar General Hospital"})
+        self.assertNotIn("website", r.json()["results"][0])
+        self.assertEqual(len(self.client.get(self.url(f"/places/map/?bbox={BBOX}&category=healthcare")).json()["results"]), 1)
+        self.assertEqual(len(self.client.get(self.url("/places/map/?bbox=77,12,77.5,12.5")).json()["results"]), 0)
+        self.assertEqual(self.client.get(self.url("/places/map/?bbox=60,5,90,35")).status_code, 400)  # too large
+        self.assertEqual(self.client.get(self.url("/places/map/?bbox=oops")).status_code, 400)
+
+    def test_claim_flow(self):
+        self.import_file(OVERPASS)
+        place = CompanyPlace.objects.get(osm_id=101)
+        company = self.make_company()
+        rival = self.make_company("hr@rival.in", "Rival Ltd")
+        admin = self.make_admin()
+        student = self.make_student()
+
+        self.login(student)
+        self.assertEqual(self.client.post(self.url(f"/places/{place.id}/claim/")).status_code, 403)
+        self.login(company)
+        r = self.client.post(self.url(f"/places/{place.id}/claim/"), {"message": "We are Bandra Software"}, format="json")
+        self.assertEqual(r.status_code, 201, r.content)
+        self.assertEqual(self.client.post(self.url(f"/places/{place.id}/claim/")).status_code, 400)  # duplicate
+        self.assertEqual(self.client.get(self.url(f"/places/{place.id}/")).json()["my_claim"]["status"], "pending")
+        self.assertTrue(Notification.objects.filter(recipient=admin, link="/staff/claims").exists())
+        self.login(rival)
+        self.client.post(self.url(f"/places/{place.id}/claim/"), {}, format="json")
+
+        self.login(admin)
+        claims = self.client.get(self.url("/admin/place-claims/")).json()["results"]
+        self.assertEqual(len(claims), 2)
+        mine = next(c for c in claims if c["company"]["name"] == "Acme Labs")
+        self.assertEqual(self.client.post(self.url(f"/admin/place-claims/{mine['id']}/"), {"decision": "reject"},
+                                          format="json").status_code, 400)  # notes required
+        r = self.client.post(self.url(f"/admin/place-claims/{mine['id']}/"), {"decision": "approve"}, format="json")
+        self.assertEqual(r.status_code, 200, r.content)
+
+        place.refresh_from_db()
+        cp = company.company_profile
+        cp.refresh_from_db()
+        self.assertEqual((place.claimed_by, place.is_hidden), (cp, True))
+        self.assertEqual((float(cp.latitude), float(cp.longitude)), (19.0596, 72.8656))
+        self.assertEqual(PlaceClaim.objects.get(company=rival.company_profile).status, "rejected")
+        # Claimed office disappears from the unclaimed layer; the company itself shows with its exact pin.
+        self.logout()
+        names = {p["name"] for p in self.client.get(self.url(f"/places/map/?bbox={BBOX}")).json()["results"]}
+        self.assertNotIn("Bandra Software Pvt Ltd", names)
+        acme = next(c for c in self.client.get(self.url("/companies/map/")).json()["results"] if c["name"] == "Acme Labs")
+        self.assertTrue(acme["location"]["precise"])
+        self.assertEqual(self.client.get(self.url(f"/places/{place.id}/")).status_code, 404)

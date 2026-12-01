@@ -13,7 +13,7 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 
 from applications.models import Application
-from companies.models import CompanyProfile, CompanyVerification
+from companies.models import CompanyProfile, CompanyVerification, PlaceClaim
 from core.audit import audit
 from core.models import AuditLog, Report
 from core.pagination import StandardPagination
@@ -368,3 +368,76 @@ def audit_logs(request):
     resp = _paginate(request, qs, _log)
     resp.data["actions"] = list(AuditLog.objects.values_list("action", flat=True).distinct().order_by("action")[:200])
     return resp
+
+
+# ------------------------------------------------------------------ map place claims
+
+def _claim(c):
+    p, co = c.place, c.company
+    return {"id": c.id, "status": c.status, "status_label": c.get_status_display(), "message": c.message,
+            "reviewer_notes": c.reviewer_notes, "created_at": c.created_at, "reviewed_at": c.reviewed_at,
+            "place": {"id": p.id, "name": p.name, "address": p.address, "city": str(p.city) if p.city else None,
+                      "category": p.category.name if p.category else None, "website": p.website,
+                      "osm_url": f"https://www.openstreetmap.org/{p.osm_type}/{p.osm_id}",
+                      "lat": float(p.latitude), "lng": float(p.longitude)},
+            "company": {"id": co.id, "name": co.name, "slug": co.slug, "is_verified": co.is_verified,
+                        "website": co.website, "account": co.user.email or co.user.phone,
+                        "city": str(co.city) if co.city else None}}
+
+
+@api_view(["GET"])
+@permission_classes([IsPlatformAdmin])
+def place_claims(request):
+    qs = PlaceClaim.objects.select_related("place__city", "place__category", "company__user", "company__city")
+    status = request.query_params.get("status", "pending")
+    if status in PlaceClaim.Status.values:
+        qs = qs.filter(status=status)
+    return _paginate(request, qs, _claim)
+
+
+@api_view(["POST"])
+@permission_classes([IsPlatformAdmin])
+def place_claim_decide(request, pk):
+    c = get_object_or_404(PlaceClaim.objects.select_related("place", "company__user"), pk=pk)
+    if c.status != PlaceClaim.Status.PENDING:
+        raise ValidationError({"detail": "This claim has already been reviewed."})
+    decision, notes = request.data.get("decision"), (request.data.get("notes") or "").strip()[:1000]
+    if decision not in ("approve", "reject"):
+        raise ValidationError({"decision": "Choose approve or reject."})
+    if decision == "reject" and not notes:
+        raise ValidationError({"notes": "Explain why the claim was rejected."})
+    place, co, now = c.place, c.company, timezone.now()
+    if decision == "approve":
+        if place.claimed_by_id:
+            raise ValidationError({"detail": "This office has already been claimed."})
+        place.claimed_by, place.is_hidden = co, True
+        place.save(update_fields=["claimed_by", "is_hidden", "updated_at"])
+        # Use the real office pin/address for the company if it hasn't set its own.
+        fields = []
+        if co.latitude is None:
+            co.latitude, co.longitude = place.latitude, place.longitude
+            fields += ["latitude", "longitude"]
+        if not co.address and place.address:
+            co.address = place.address
+            fields.append("address")
+        if fields:
+            co.save(update_fields=fields + ["updated_at"])
+        others = PlaceClaim.objects.filter(place=place, status=PlaceClaim.Status.PENDING).exclude(pk=c.pk)
+        for o in others.select_related("company__user"):
+            o.status, o.reviewer_notes, o.reviewed_by, o.reviewed_at = "rejected", "Another company's claim was approved.", request.user, now
+            o.save()
+            notify(o.company.user, "Map claim not approved", f"Your claim for “{place.name}” was not approved.",
+                   link="/map", kind=Notification.Kind.VERIFICATION, sender=request.user)
+    c.status = "approved" if decision == "approve" else "rejected"
+    c.reviewer_notes, c.reviewed_by, c.reviewed_at = notes, request.user, now
+    c.save()
+    audit(request, f"admin.place_claim_{decision}d", place, company=str(co.pk))
+    if decision == "approve":
+        notify(co.user, "Your office is now on the map ✓",
+               f"“{place.name}” now shows your InternConnect profile, listings and reviews."
+               + ("" if co.is_verified else " Finish company verification so students can see you."),
+               link="/company/profile", kind=Notification.Kind.VERIFICATION, sender=request.user)
+    else:
+        notify(co.user, "Map claim not approved", f"Your claim for “{place.name}” was not approved. Reason: {notes}",
+               link="/map", kind=Notification.Kind.VERIFICATION, sender=request.user)
+    return Response(_claim(c))

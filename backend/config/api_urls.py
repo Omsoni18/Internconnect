@@ -5,6 +5,7 @@ from accounts import api as accounts
 from adminpanel import api as admin_api
 from applications import api as applications
 from companies import api as companies
+from core import geo
 from internships import api as internships
 from interviews import api as interviews
 from notifications import api as notifications
@@ -55,6 +56,8 @@ admin_patterns = [
     path("users/", admin_api.users),
     path("users/<uuid:pk>/toggle/", admin_api.user_toggle),
     path("verifications/", admin_api.verifications),
+    path("place-claims/", admin_api.place_claims),
+    path("place-claims/<uuid:pk>/", admin_api.place_claim_decide),
     path("verifications/<uuid:pk>/", admin_api.verification_detail),
     path("verifications/<uuid:pk>/document/", admin_api.verification_document),
     path("companies/", admin_api.companies),
@@ -84,6 +87,11 @@ urlpatterns = [
     path("company/verifications/", companies.verifications),
     path("company/dashboard/", companies.dashboard),
     path("companies/map/", companies.map_companies),
+    path("places/map/", companies.places_map),
+    path("geo/search/", geo.search),
+    path("geo/route/", geo.route),
+    path("places/<uuid:pk>/", companies.place_detail),
+    path("places/<uuid:pk>/claim/", companies.place_claim),
     path("companies/<slug:slug>/", companies.public_profile),
     path("companies/<slug:slug>/reviews/", companies.submit_review),
     path("companies/<slug:slug>/report/", companies.report_company),

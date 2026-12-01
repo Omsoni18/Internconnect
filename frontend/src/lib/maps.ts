@@ -23,23 +23,63 @@ export interface MapCompany {
   internships: { id: string; title: string; slug: string; category: string; work_mode: string; stipend_min: number; stipend_max: number }[];
 }
 
-// OpenStreetMap tiles by default. For heavy production traffic point these at a commercial
-// tile provider (MapTiler, Stadia, Mapbox...) - see docs/deployment.md.
-export const TILE_URL: string = import.meta.env.VITE_MAP_TILE_URL || "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
-export const TILE_ATTRIBUTION: string =
-  import.meta.env.VITE_MAP_TILE_ATTRIBUTION || '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
+export interface MapPlace {
+  id: string;
+  name: string;
+  kind: string;
+  category: string | null;
+  category_slug: string | null;
+  city_name: string | null;
+  address: string;
+  location: MapLocation;
+  website?: string;
+  my_claim?: { status: string; status_label: string; notes: string } | null;
+}
+
+export type Selection = { kind: "company" | "place"; id: string } | null;
+
+// ---------------------------------------------------------------- map styles
+// Vector maps from OpenFreeMap (free, no key, commercial use allowed) and Esri World Imagery for
+// satellite. Every URL can be replaced from Vercel env vars without touching code.
+const env = import.meta.env;
+export const MAP_STYLES = {
+  streets: env.VITE_MAP_STYLE_STREETS || "https://tiles.openfreemap.org/styles/liberty",
+  light: env.VITE_MAP_STYLE_LIGHT || "https://tiles.openfreemap.org/styles/positron",
+};
+const SAT_TILES: string = env.VITE_MAP_SATELLITE_TILES || "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}";
+const SAT_LABELS: string = env.VITE_MAP_SATELLITE_LABELS || "https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}";
+const SAT_ATTRIBUTION: string = env.VITE_MAP_SATELLITE_ATTRIBUTION || "Imagery &copy; Esri, Maxar, Earthstar Geographics";
+
+export type MapStyleKey = "streets" | "light" | "satellite";
+
+export function styleFor(key: MapStyleKey): string | object {
+  if (key !== "satellite") return MAP_STYLES[key];
+  return {
+    version: 8,
+    sources: {
+      sat: { type: "raster", tiles: [SAT_TILES], tileSize: 256, maxzoom: 19, attribution: SAT_ATTRIBUTION },
+      labels: { type: "raster", tiles: [SAT_LABELS], tileSize: 256, maxzoom: 19 },
+    },
+    layers: [
+      { id: "sat", type: "raster", source: "sat" },
+      { id: "labels", type: "raster", source: "labels" },
+    ],
+  };
+}
 
 export const INDIA_CENTER: LatLng = { lat: 22.5, lng: 79 };
 
-/** Google Maps directions from the user's current position (Google asks for it) to the company. */
-export function directionsUrl(c: { name: string; address?: string; city_name?: string | null; location?: MapLocation | null }) {
+/** Google Maps directions to the company (Google asks for the start point if none is given). */
+export function directionsUrl(
+  c: { name: string; address?: string; city_name?: string | null; location?: MapLocation | null },
+  opts: { mode?: "car" | "bike" | "foot"; origin?: LatLng | null } = {},
+) {
   const u = new URL("https://www.google.com/maps/dir/");
   u.searchParams.set("api", "1");
-  if (c.location?.precise) {
-    u.searchParams.set("destination", `${c.location.lat},${c.location.lng}`);
-  } else {
-    u.searchParams.set("destination", [c.name, c.address || c.city_name].filter(Boolean).join(", "));
-  }
+  if (c.location?.precise) u.searchParams.set("destination", `${c.location.lat},${c.location.lng}`);
+  else u.searchParams.set("destination", [c.name, c.address || c.city_name].filter(Boolean).join(", "));
+  if (opts.origin) u.searchParams.set("origin", `${opts.origin.lat},${opts.origin.lng}`);
+  if (opts.mode) u.searchParams.set("travelmode", { car: "driving", bike: "bicycling", foot: "walking" }[opts.mode]);
   return u.toString();
 }
 
@@ -68,4 +108,31 @@ export function locateMe(): Promise<LatLng> {
       { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 },
     );
   });
+}
+
+/** Google Street View at a point (opens Google Maps; no key needed). */
+export function streetViewUrl(p: LatLng) {
+  return `https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${p.lat},${p.lng}`;
+}
+
+export function fmtDuration(s: number) {
+  const m = Math.round(s / 60);
+  if (m < 60) return `${Math.max(m, 1)} min`;
+  return `${Math.floor(m / 60)} h ${m % 60} min`;
+}
+
+export interface Route {
+  distance_m: number;
+  duration_s: number;
+  mode: "car" | "bike" | "foot";
+  geometry: { type: "LineString"; coordinates: [number, number][] };
+  steps: { instruction: string; distance_m: number; duration_s: number; type: string; modifier: string }[];
+}
+
+export interface GeoResult {
+  name: string;
+  label: string;
+  lat: number;
+  lng: number;
+  type: string;
 }
