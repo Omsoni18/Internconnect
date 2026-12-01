@@ -40,14 +40,14 @@ export function Navbar() {
   const photo = user?.profile?.type === "student" ? user.profile.photo : user?.profile?.type === "company" ? user.profile.logo : null;
 
   return (
-    <nav className="navbar navbar-expand-lg ic-nav sticky-top" aria-label="Main navigation">
+    <nav className="navbar navbar-expand-xl ic-nav sticky-top" aria-label="Main navigation">
       <div className="container">
         <Brand />
         <button className="navbar-toggler border-0" type="button" aria-controls="mainNav" aria-expanded={open} aria-label="Toggle navigation" onClick={() => setOpen(!open)}>
           <span className="navbar-toggler-icon" />
         </button>
         <div className={`collapse navbar-collapse ${open ? "show" : ""}`} id="mainNav">
-          <ul className="navbar-nav me-auto ms-lg-4 gap-lg-1">
+          <ul className="navbar-nav me-auto ms-xl-4 gap-xl-1">
             <li className="nav-item"><NavLink className={nl} to="/internships">Internships</NavLink></li>
             <li className="nav-item"><NavLink className={nl} to="/jobs">Jobs</NavLink></li>
             <li className="nav-item"><NavLink className={nl} to="/map"><i className="bi bi-map me-1" />Explore map</NavLink></li>
@@ -68,7 +68,7 @@ export function Navbar() {
               <li className="nav-item"><NavLink className={nl} to="/staff"><i className="bi bi-shield-lock" /> Admin</NavLink></li>
             )}
           </ul>
-          <div className="d-flex align-items-center gap-2 mt-3 mt-lg-0">
+          <div className="d-flex align-items-center gap-2 mt-3 mt-xl-0">
             {user ? (
               <>
                 <Link className="btn btn-ghost btn-icon position-relative" to="/notifications" aria-label={`Notifications${user.unread_notifications ? `, ${user.unread_notifications} unread` : ""}`}>
@@ -271,13 +271,20 @@ const SIDEBARS: Record<string, { label?: string; to?: string; icon?: string; tex
 export function DashLayout({ children }: { children?: ReactNode }) {
   const { user } = useAuth();
   const items = SIDEBARS[user?.is_admin ? "admin" : user?.role || "student"] || [];
+  const navRef = useRef<HTMLUListElement>(null);
+  const { pathname } = useLocation();
+  // On phones the sidebar is a swipeable tab bar: keep the current tab in view.
+  useEffect(() => {
+    const ul = navRef.current, a = ul?.querySelector<HTMLElement>("a.active");
+    if (ul && a && ul.scrollWidth > ul.clientWidth) ul.scrollLeft = a.offsetLeft - ul.clientWidth / 2 + a.offsetWidth / 2;
+  }, [pathname]);
   return (
-    <div className="container py-4 py-lg-5">
+    <div className="container py-3 py-md-4 py-lg-5">
       <div className="dash">
         <aside className="side" aria-label="Section navigation">
           <div className="card">
             <nav>
-              <ul className="side-nav">
+              <ul className="side-nav" ref={navRef}>
                 {items.map((it, i) =>
                   it.label ? (
                     <li key={i} className="label">{it.label}</li>

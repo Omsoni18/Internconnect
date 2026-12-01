@@ -280,7 +280,7 @@ export function AdminReports() {
       <h1 className="h3 mb-3">Complaints &amp; reports</h1>
       <div className="d-flex flex-wrap gap-2">
         <PillTabs items={[{ value: "open", label: "Open" }, { value: "resolved", label: "Resolved" }, { value: "dismissed", label: "Dismissed" }]} value={status} onChange={(v) => update({ status: v })} />
-        <div className="ms-auto"><PillTabs items={[{ value: "", label: "All targets" }, { value: "company", label: "Companies" }, { value: "internship", label: "Listings" }]} value={query.target || ""} onChange={(v) => update({ target: v })} /></div>
+        <div className="ms-auto mw-100"><PillTabs items={[{ value: "", label: "All targets" }, { value: "company", label: "Companies" }, { value: "internship", label: "Listings" }]} value={query.target || ""} onChange={(v) => update({ target: v })} /></div>
       </div>
       <div className="card">
         {!data ? <Loading /> : data.results.length ? data.results.map((r) => (

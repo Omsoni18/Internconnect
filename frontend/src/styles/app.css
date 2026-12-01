@@ -149,7 +149,8 @@ a { text-underline-offset: 3px; }
 .cta-band p { color: #c9d6ea; }
 
 /* ---------------------------------------------------------------- dashboard layout */
-.dash { display: grid; grid-template-columns: 250px 1fr; gap: 1.75rem; }
+.dash { display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 1.75rem; }
+.dash > * { min-width: 0; }
 .side { position: sticky; top: 84px; align-self: start; }
 .side-nav { list-style: none; padding: .5rem; margin: 0; }
 .side-nav a { display: flex; align-items: center; gap: .7rem; padding: .6rem .8rem; border-radius: 10px; color: var(--ic-ink); text-decoration: none; font-weight: 500; font-size: .95rem; }
@@ -160,9 +161,13 @@ a { text-underline-offset: 3px; }
 .side-nav .count { margin-left: auto; font-size: .75rem; background: var(--ic-orange); color: var(--ic-navy-950); border-radius: 999px; padding: 0 .45rem; font-weight: 700; }
 .side-nav .label { font-size: .72rem; text-transform: uppercase; letter-spacing: .08em; color: var(--ic-grey-500); padding: .9rem .8rem .3rem; font-weight: 700; }
 @media (max-width: 991.98px) {
-  .dash { grid-template-columns: 1fr; }
+  .dash { grid-template-columns: minmax(0, 1fr); gap: 1rem; }
   .side { position: static; }
-  .side-nav { display: flex; overflow-x: auto; gap: .25rem; white-space: nowrap; scrollbar-width: none; }
+  .side > .card { overflow: hidden; }
+  .side-nav { position: relative; display: flex; overflow-x: auto; gap: .25rem; white-space: nowrap; scrollbar-width: none; scroll-snap-type: x proximity;
+    -webkit-mask-image: linear-gradient(90deg, #000 85%, transparent); mask-image: linear-gradient(90deg, #000 85%, transparent); }
+  .side-nav::-webkit-scrollbar { display: none; }
+  .side-nav li { scroll-snap-align: start; flex-shrink: 0; }
   .side-nav .label { display: none; }
 }
 
@@ -171,7 +176,14 @@ a { text-underline-offset: 3px; }
 .stat .ico.orange { background: var(--ic-orange-100); color: var(--ic-orange-700); }
 .stat .ico.green { background: #e3f5ec; color: var(--ic-success); }
 .stat .num { font-size: 1.55rem; font-weight: 800; color: var(--ic-navy-900); line-height: 1.1; }
-.stat .lbl { color: var(--ic-muted); font-size: .85rem; }
+.stat .lbl { color: var(--ic-muted); font-size: .85rem; overflow-wrap: anywhere; }
+.stat > :last-child { min-width: 0; }
+@media (max-width: 399.98px) {
+  .stat { padding: .85rem; gap: .6rem; }
+  .stat .ico { width: 36px; height: 36px; font-size: 1rem; border-radius: 10px; }
+  .stat .num { font-size: 1.3rem; }
+  .stat .lbl { font-size: .78rem; }
+}
 .welcome { background: linear-gradient(130deg, var(--ic-navy-900), var(--ic-navy-700)); color: #fff; border: 0; }
 .welcome h1, .welcome h2 { color: #fff; }
 .welcome p { color: #c9d6ea; }
@@ -240,7 +252,7 @@ a { text-underline-offset: 3px; }
 .auth-aside h2 { color: #fff; }
 .auth-aside p, .auth-aside li { color: #c9d6ea; }
 .auth-main { display: flex; align-items: center; justify-content: center; padding: 2.5rem 1.25rem; }
-.auth-card { width: 100%; max-width: 440px; }
+.auth-card { width: 100%; max-width: 440px; min-width: 0; overflow-wrap: anywhere; }
 .or-sep { display: flex; align-items: center; gap: .75rem; color: var(--ic-muted); font-size: .82rem; margin: 1.25rem 0; }
 .or-sep::before, .or-sep::after { content: ""; flex: 1; height: 1px; background: var(--ic-grey-200); }
 @media (max-width: 991.98px) { .auth-wrap { grid-template-columns: 1fr; } .auth-aside { display: none; } }
@@ -468,3 +480,22 @@ footer.site h6 { color: #fff; font-weight: 700; }
 .route-modes { overflow-x: auto; scrollbar-width: none; }
 .route-modes::-webkit-scrollbar { display: none; }
 .route-modes button { flex: 1 0 auto; padding: .45rem .7rem; }
+
+/* ---------------------------------------------------------------- touch devices */
+@media (pointer: coarse) {
+  .form-check-input { width: 1.25em; height: 1.25em; margin-top: .1em; }
+  .form-check { padding-left: 2em; min-height: 1.75rem; }
+  .form-check .form-check-input { margin-left: -2em; }
+  .form-switch .form-check-input { width: 2.4em; }
+  .form-switch { padding-left: 3em; }
+  .form-switch .form-check-input { margin-left: -3em; }
+  .photo-tools button { width: 36px; height: 36px; }
+  .btn-sm { min-height: 34px; }
+}
+/* No input zoom on iOS: inputs need >= 16px text. */
+@media (max-width: 767.98px) {
+  .form-control, .form-select { font-size: 16px; }
+  h1, .h1 { font-size: clamp(1.6rem, 6vw, 2.2rem); }
+}
+img, video, iframe { max-width: 100%; }
+.table-responsive { -webkit-overflow-scrolling: touch; }

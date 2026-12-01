@@ -33,7 +33,8 @@ export class ApiError extends Error {
   /** Field -> first error message, for form display. */
   get fields(): Record<string, string> {
     const out: Record<string, string> = {};
-    if (this.data && typeof this.data === "object" && !Array.isArray(this.data)) {
+    // A coded error ({detail, code, ...extra}) is one message plus data, never per-field errors.
+    if (this.data && typeof this.data === "object" && !Array.isArray(this.data) && typeof this.data.code !== "string") {
       for (const [k, v] of Object.entries(this.data)) {
         if (k === "detail" || k === "code") continue;
         out[k] = Array.isArray(v) ? String(v[0]) : typeof v === "object" ? JSON.stringify(v) : String(v);
