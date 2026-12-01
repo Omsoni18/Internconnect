@@ -99,7 +99,7 @@ export function refreshSession(): Promise<boolean> {
       credentials: "include",
     })
       .then(async (r) => {
-        if (!r.ok) {
+        if (!r.ok || !isJson(r)) {
           setAccessToken(null);
           return false;
         }
@@ -117,8 +117,21 @@ export function refreshSession(): Promise<boolean> {
 }
 export let lastSessionUser: any = null;
 
+const UNREACHABLE = { detail: "We couldn't reach the InternConnect server. Please try again in a moment." };
+
+/** The API always answers JSON; anything else (an HTML error page from a proxy or a host that
+ *  isn't up yet) means the backend is unreachable. */
+function isJson(res: Response) {
+  return (res.headers.get("Content-Type") || "").includes("application/json");
+}
+
 export async function api<T = any>(path: string, opts: Options = {}): Promise<T> {
-  let res = await rawFetch(path, opts);
+  let res: Response;
+  try {
+    res = await rawFetch(path, opts);
+  } catch {
+    throw new ApiError(0, UNREACHABLE);
+  }
   if (res.status === 401 && opts.auth !== false && !path.startsWith("/auth/")) {
     const ok = await refreshSession();
     if (ok) res = await rawFetch(path, opts);
@@ -129,6 +142,7 @@ export async function api<T = any>(path: string, opts: Options = {}): Promise<T>
     return res as unknown as T;
   }
   if (res.status === 204) return undefined as T;
+  if (!isJson(res)) throw new ApiError(res.status >= 400 ? res.status : 502, UNREACHABLE);
   const data = await safeJson(res);
   if (!res.ok) throw new ApiError(res.status, data);
   return data as T;

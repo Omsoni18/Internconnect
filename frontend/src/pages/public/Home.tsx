@@ -54,10 +54,10 @@ export default function Home() {
             </div>
             <div className="col-lg-5">
               <div className="row g-3 hero-stats text-center text-lg-start">
-                <div className="col-4 col-lg-6"><div className="num">{n(data?.stats.internships)}</div><div className="lbl">Open internships</div></div>
-                <div className="col-4 col-lg-6"><div className="num">{n(data?.stats.companies)}</div><div className="lbl">Verified companies</div></div>
-                <div className="col-4 col-lg-6"><div className="num">{n(data?.stats.fields)}</div><div className="lbl">Academic fields</div></div>
-                <div className="col-6 d-none d-lg-block"><div className="num">{n(data?.stats.remote)}</div><div className="lbl">Remote roles</div></div>
+                <div className="col-4 col-lg-6"><div className="num">{n(data?.stats?.internships)}</div><div className="lbl">Open internships</div></div>
+                <div className="col-4 col-lg-6"><div className="num">{n(data?.stats?.companies)}</div><div className="lbl">Verified companies</div></div>
+                <div className="col-4 col-lg-6"><div className="num">{n(data?.stats?.fields)}</div><div className="lbl">Academic fields</div></div>
+                <div className="col-6 d-none d-lg-block"><div className="num">{n(data?.stats?.remote)}</div><div className="lbl">Remote roles</div></div>
               </div>
               {!!data?.top_cities.length && (
                 <div className="mt-4">

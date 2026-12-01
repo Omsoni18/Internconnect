@@ -59,9 +59,24 @@ function Root() {
   );
 }
 
+function RouteError() {
+  return (
+    <div className="container py-5 text-center" role="alert">
+      <div className="mb-3" style={{ fontSize: "2.5rem" }}><i className="bi bi-cone-striped text-warning" /></div>
+      <h1 className="h3">Something went wrong on this page</h1>
+      <p className="text-muted">Please reload. If it keeps happening, the server may be restarting – try again in a minute.</p>
+      <div className="d-flex gap-2 justify-content-center">
+        <button className="btn btn-primary" onClick={() => window.location.reload()}>Reload</button>
+        <a className="btn btn-outline-primary" href="/">Go home</a>
+      </div>
+    </div>
+  );
+}
+
 const router = createBrowserRouter([
   {
     element: <Root />,
+    errorElement: <RouteError />,
     children: [
       { path: "/", element: <Home /> },
       { path: "/internships", element: <Search /> },
