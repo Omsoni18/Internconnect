@@ -98,14 +98,14 @@ export const INDIA_CENTER: LatLng = { lat: 22.5, lng: 79 };
 /** Google Maps directions to the company (Google asks for the start point if none is given). */
 export function directionsUrl(
   c: { name: string; address?: string; city_name?: string | null; location?: MapLocation | null },
-  opts: { mode?: "car" | "bike" | "foot" | "transit"; origin?: LatLng | null } = {},
+  opts: { mode?: "car" | "two_wheeler" | "bike" | "foot" | "transit"; origin?: LatLng | null } = {},
 ) {
   const u = new URL("https://www.google.com/maps/dir/");
   u.searchParams.set("api", "1");
   if (c.location?.precise) u.searchParams.set("destination", `${c.location.lat},${c.location.lng}`);
   else u.searchParams.set("destination", [c.name, c.address || c.city_name].filter(Boolean).join(", "));
   if (opts.origin) u.searchParams.set("origin", `${opts.origin.lat},${opts.origin.lng}`);
-  if (opts.mode) u.searchParams.set("travelmode", { car: "driving", bike: "bicycling", foot: "walking", transit: "transit" }[opts.mode]);
+  if (opts.mode) u.searchParams.set("travelmode", { car: "driving", two_wheeler: "two-wheeler", bike: "bicycling", foot: "walking", transit: "transit" }[opts.mode]);
   return u.toString();
 }
 
@@ -150,8 +150,10 @@ export function fmtDuration(s: number) {
 export interface Route {
   distance_m: number;
   duration_s: number;
-  mode: "car" | "bike" | "foot" | "transit";
+  mode: "car" | "two_wheeler" | "bike" | "foot" | "transit";
   attribution?: string;
+  live_traffic?: boolean;
+  traffic_delay_s?: number;
   geometry: { type: "LineString"; coordinates: [number, number][] };
   steps: { instruction: string; distance_m: number; duration_s: number; type: string; modifier: string; line?: string; line_color?: string; departure_time?: string }[];
 }

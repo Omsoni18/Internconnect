@@ -465,3 +465,6 @@ footer.site h6 { color: #fff; font-weight: 700; }
 .photo-tools button:disabled { opacity: .4; }
 .map-photos { display: flex; gap: .4rem; overflow-x: auto; margin: .25rem 0 .75rem; }
 .map-photos img { width: 104px; height: 74px; object-fit: cover; border-radius: 10px; flex-shrink: 0; }
+.route-modes { overflow-x: auto; scrollbar-width: none; }
+.route-modes::-webkit-scrollbar { display: none; }
+.route-modes button { flex: 1 0 auto; padding: .45rem .7rem; }

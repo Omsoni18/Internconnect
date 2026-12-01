@@ -13,6 +13,7 @@ export interface AuthConfig {
   phone_login: boolean;
   email_verification: string;
   transit_directions?: boolean;
+  google_routes?: boolean;
 }
 
 const MetaContext = createContext<{ meta: Meta | null; config: AuthConfig | null; error: string | null }>({

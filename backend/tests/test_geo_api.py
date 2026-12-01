@@ -91,3 +91,36 @@ class TransitTests(BaseTestCase):
         req = m.call_args[0][0]
         self.assertEqual(req.get_header("X-goog-api-key"), "server-key")
         self.assertIn("transitDetails", req.get_header("X-goog-fieldmask"))
+
+
+GOOGLE_DRIVE = {"routes": [{"distanceMeters": 9100, "duration": "1500s", "staticDuration": "1200s",
+                "polyline": {"geoJsonLinestring": {"type": "LineString", "coordinates": [[77.59, 12.97], [77.62, 12.93]]}},
+                "legs": [{"steps": [
+                    {"distanceMeters": 500, "staticDuration": "60s",
+                     "navigationInstruction": {"maneuver": "DEPART", "instructions": "Head south on MG Road"}},
+                    {"distanceMeters": 8600, "staticDuration": "1140s",
+                     "navigationInstruction": {"maneuver": "TURN_SLIGHT_LEFT", "instructions": "Slight left onto Hosur Road"}},
+                ]}]}]}
+
+
+class GoogleRoadTests(BaseTestCase):
+    def test_car_and_two_wheeler_use_google_with_traffic(self):
+        import json as _json
+
+        from django.test import override_settings
+        for mode, travel in (("car", "DRIVE"), ("two_wheeler", "TWO_WHEELER")):
+            with override_settings(GOOGLE_MAPS_API_KEY="k"), fake(GOOGLE_DRIVE) as m:
+                r = self.client.get(self.url(f"/geo/route/?from=12.97,77.59&to=12.93,77.62&mode={mode}"))
+            self.assertEqual(r.status_code, 200, r.content)
+            d = r.json()
+            self.assertEqual((d["mode"], d["duration_s"], d["traffic_delay_s"], d["live_traffic"]), (mode, 1500, 300, True))
+            self.assertEqual(d["steps"][1]["modifier"], "turn slight left")
+            self.assertEqual(d["steps"][-1]["type"], "arrive")
+            sent = _json.loads(m.call_args[0][0].data)
+            self.assertEqual((sent["travelMode"], sent["routingPreference"]), (travel, "TRAFFIC_AWARE"))
+
+    def test_without_key_car_uses_osrm_and_two_wheeler_is_unavailable(self):
+        with fake(OSRM) as m:
+            self.assertEqual(self.client.get(self.url("/geo/route/?from=12.97,77.59&to=12.93,77.62&mode=car")).status_code, 200)
+        self.assertIn("routed-car", m.call_args[0][0].full_url)
+        self.assertEqual(self.client.get(self.url("/geo/route/?from=12.97,77.59&to=12.93,77.62&mode=two_wheeler")).status_code, 400)

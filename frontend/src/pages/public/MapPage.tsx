@@ -14,10 +14,11 @@ import { useMeta } from "../../lib/meta";
 
 const WORK_MODE: Record<string, string> = { onsite: "On-site", remote: "Remote", hybrid: "Hybrid" };
 const TRAVEL = [
-  { mode: "car", icon: "car-front", label: "Drive" },
-  { mode: "transit", icon: "bus-front", label: "Transit" },
-  { mode: "bike", icon: "bicycle", label: "Bike" },
-  { mode: "foot", icon: "person-walking", label: "Walk" },
+  { mode: "car", icon: "car-front", label: "Car", google: false },
+  { mode: "two_wheeler", icon: "scooter", label: "Bike", google: true },
+  { mode: "transit", icon: "bus-front", label: "Transit", google: true },
+  { mode: "bike", icon: "bicycle", label: "Cycle", google: false },
+  { mode: "foot", icon: "person-walking", label: "Walk", google: false },
 ] as const;
 const STEP_ICON: Record<string, string> = { bus: "bus-front", metro: "train-lightrail-front", train: "train-front", tram: "train-lightrail-front", ferry: "water", walk: "person-walking", "shared taxi": "taxi-front" };
 const PLACES_MIN_ZOOM = 11;
@@ -302,7 +303,7 @@ function RoutePanel({ target, me, setMe, onClose, onRoute }: {
       <div className="route-from"><i className="bi bi-geo-alt-fill text-danger" /><span className="route-from-value static text-truncate">{target.name}</span></div>
 
       <div className="route-modes" role="tablist">
-        {TRAVEL.filter((t) => t.mode !== "transit" || config?.transit_directions).map((t) => (
+        {TRAVEL.filter((t) => !t.google || config?.google_routes).map((t) => (
           <button key={t.mode} type="button" role="tab" aria-selected={mode === t.mode} className={mode === t.mode ? "active" : ""} onClick={() => setMode(t.mode)}>
             <i className={`bi bi-${t.icon}`} /><span>{t.label}</span>
           </button>
@@ -314,8 +315,13 @@ function RoutePanel({ target, me, setMe, onClose, onRoute }: {
       {route && !busy && (
         <>
           <div className="route-summary">
-            <div><b className="text-success fs-5">{fmtDuration(route.duration_s)}</b> <span className="text-muted">({fmtKm(route.distance_m / 1000)})</span></div>
-            <div className="small text-muted">{mode === "car" ? "Without live traffic" : mode === "transit" ? "Scheduled times; check before you leave" : "Using paths suited to this mode"}</div>
+            <div><b className={`fs-5 ${route.traffic_delay_s && route.traffic_delay_s > 300 ? "text-warning" : "text-success"}`}>{fmtDuration(route.duration_s)}</b> <span className="text-muted">({fmtKm(route.distance_m / 1000)})</span></div>
+            <div className="small text-muted">
+              {route.live_traffic
+                ? route.traffic_delay_s && route.traffic_delay_s >= 60 ? `Includes ${fmtDuration(route.traffic_delay_s)} of traffic right now` : "Light traffic right now"
+                : mode === "car" ? "Without live traffic"
+                : mode === "transit" ? "Scheduled times; check before you leave" : "Using paths suited to this mode"}
+            </div>
           </div>
           <a className="btn btn-primary w-100 mb-3" href={directionsUrl(target, { mode, origin: origin?.at })} target="_blank" rel="noopener noreferrer">
             <i className="bi bi-cursor-fill me-1" />Start navigation in Google Maps

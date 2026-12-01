@@ -71,6 +71,7 @@ def auth_config(request):
         "phone_login": settings.PHONE_LOGIN_ENABLED,
         "email_verification": settings.EMAIL_VERIFICATION,
         "transit_directions": bool(settings.GOOGLE_MAPS_API_KEY),
+        "google_routes": bool(settings.GOOGLE_MAPS_API_KEY),
     }), 300)
 
 
