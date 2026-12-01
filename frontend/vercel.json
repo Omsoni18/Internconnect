@@ -6,15 +6,15 @@
   "outputDirectory": "dist",
   "rewrites": [
     {
-      "source": "/api/:path*",
-      "destination": "https://internconnect-lw8j.onrender.com/api/:path*"
+      "source": "/api/(.*)",
+      "destination": "https://internconnect-lw8j.onrender.com/api/$1"
     },
     {
-      "source": "/media/:path*",
-      "destination": "https://internconnect-lw8j.onrender.com/media/:path*"
+      "source": "/media/(.*)",
+      "destination": "https://internconnect-lw8j.onrender.com/media/$1"
     },
     {
-      "source": "/(.*)",
+      "source": "/((?!api/|media/).*)",
       "destination": "/index.html"
     }
   ],
