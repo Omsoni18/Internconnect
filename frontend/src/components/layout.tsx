@@ -49,6 +49,7 @@ export function Navbar() {
         <div className={`collapse navbar-collapse ${open ? "show" : ""}`} id="mainNav">
           <ul className="navbar-nav me-auto ms-lg-4 gap-lg-1">
             <li className="nav-item"><NavLink className={nl} to="/internships">Find internships</NavLink></li>
+            <li className="nav-item"><NavLink className={nl} to="/map"><i className="bi bi-map me-1" />Map</NavLink></li>
             {user?.role === "student" && (
               <>
                 <li className="nav-item"><NavLink className={nl} to="/applications">My applications</NavLink></li>
@@ -184,7 +185,7 @@ export function SiteLayout() {
       <main id="main" className="flex-grow-1">
         <Outlet />
       </main>
-      {!loc.pathname.match(/^\/(login|signup|phone|onboarding)/) && <Footer />}
+      {!loc.pathname.match(/^\/(login|signup|phone|onboarding|map)/) && <Footer />}
     </div>
   );
 }
@@ -219,6 +220,7 @@ const SIDEBARS: Record<string, { label?: string; to?: string; icon?: string; tex
     { label: "Student" },
     { to: "/student/dashboard", icon: "grid", text: "Dashboard" },
     { to: "/internships", icon: "search", text: "Find internships" },
+    { to: "/map", icon: "map", text: "Companies map" },
     { to: "/applications", icon: "send", text: "Applications" },
     { to: "/interviews", icon: "calendar-event", text: "Interviews" },
     { to: "/student/saved", icon: "bookmark", text: "Saved" },

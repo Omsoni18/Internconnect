@@ -1,22 +1,17 @@
-import { useState } from "react";
-import { useParams } from "react-router-dom";
+import { lazy, Suspense, useState } from "react";
+import { Link, useParams } from "react-router-dom";
 import { SelectField, TextArea, TextField } from "../../components/fields";
 import InternshipCard from "../../components/InternshipCard";
 import ReportBox from "../../components/ReportBox";
 import { useToast } from "../../components/toast";
-import { Empty, ErrorState, Loading, LogoBox } from "../../components/ui";
+import { Empty, ErrorState, Loading, LogoBox, Stars } from "../../components/ui";
 import { api } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
 import { fmtDate } from "../../lib/format";
 import { useApi, useDocumentTitle } from "../../lib/hooks";
+import { directionsUrl } from "../../lib/maps";
 
-function Stars({ value }: { value: number }) {
-  return (
-    <span className="rating" aria-label={`${value.toFixed(1)} out of 5`}>
-      {[1, 2, 3, 4, 5].map((n) => <i key={n} className={`bi bi-star${value >= n ? "-fill" : value >= n - 0.5 ? "-half" : ""}`} />)}
-    </span>
-  );
-}
+const CompanyPinMap = lazy(() => import("../../components/MapView").then((m) => ({ default: m.CompanyPinMap })));
 
 export default function CompanyPublic() {
   const { slug } = useParams();
@@ -35,7 +30,10 @@ export default function CompanyPublic() {
           <LogoBox src={c.logo} name={c.name} size="lg" />
           <div>
             <h1 className="h2 mb-1">{c.name} {c.is_verified && <i className="bi bi-patch-check-fill text-warning" title="Verified company" />}</h1>
-            <p className="mb-0">{c.tagline}</p>
+            <p className="mb-1">{c.tagline}</p>
+            {c.average_rating != null && c.review_count > 0 && (
+              <div className="small d-flex align-items-center gap-1"><Stars value={c.average_rating} /> <b>{c.average_rating.toFixed(1)}</b> <span className="opacity-75">({c.review_count} review{c.review_count > 1 ? "s" : ""})</span></div>
+            )}
           </div>
         </div>
       </header>
@@ -53,7 +51,7 @@ export default function CompanyPublic() {
               <div className="card mb-4"><Empty icon="briefcase" title="No open internships right now" /></div>
             )}
             <div className="card">
-              <div className="card-header d-flex justify-content-between">Student reviews {c.average_rating && <span><Stars value={c.average_rating} /> <span className="small text-muted">{c.average_rating.toFixed(1)}</span></span>}</div>
+              <div className="card-header d-flex justify-content-between">Student reviews {c.average_rating != null && <span><Stars value={c.average_rating} /> <span className="small text-muted">{c.average_rating.toFixed(1)}</span></span>}</div>
               {c.reviews.map((r: any) => (
                 <div className="list-row align-items-start" key={r.id}><div>
                   <Stars value={r.rating} />
@@ -94,6 +92,20 @@ export default function CompanyPublic() {
               {c.website && <div><i className="bi bi-globe me-2 text-muted" /><a href={c.website} target="_blank" rel="noopener noreferrer nofollow">{c.website.replace(/^https?:\/\//, "")}</a></div>}
               {c.linkedin_url && <div><i className="bi bi-linkedin me-2 text-muted" /><a href={c.linkedin_url} target="_blank" rel="noopener noreferrer nofollow">LinkedIn</a></div>}
             </div></div>
+            {c.location && (
+              <div className="card mb-3 overflow-hidden">
+                <Suspense fallback={<div style={{ height: 220 }} className="bg-light" />}>
+                  <CompanyPinMap company={{ name: c.name, logo: c.logo, location: c.location }} />
+                </Suspense>
+                <div className="card-body small">
+                  <div className="mb-2"><i className="bi bi-geo-alt me-2 text-muted" />{c.address || c.city_name}{!c.location.precise && <span className="text-muted"> (approximate)</span>}</div>
+                  <div className="d-flex gap-2">
+                    <a className="btn btn-primary btn-sm flex-grow-1" href={directionsUrl(c)} target="_blank" rel="noopener noreferrer"><i className="bi bi-sign-turn-right me-1" />Directions</a>
+                    {c.is_verified && <Link className="btn btn-outline-primary btn-sm flex-grow-1" to={`/map?company=${c.slug}`}><i className="bi bi-map me-1" />Nearby companies</Link>}
+                  </div>
+                </div>
+              </div>
+            )}
             {user && !c.is_owner && <div className="card"><div className="card-body"><ReportBox endpoint={`/companies/${slug}/report/`} what="company" /></div></div>}
           </div>
         </div>

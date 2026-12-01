@@ -2,12 +2,14 @@ import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { CheckField, FormError, SelectField, SubmitButton, TextArea, TextField } from "../../components/fields";
 import { internshipPath } from "../../components/InternshipCard";
+import { PinPicker } from "../../components/MapView";
 import { useToast } from "../../components/toast";
 import { Avatar, Empty, ErrorState, Loading, LogoBox, Pagination, PillTabs, StatCard, StatusBadge } from "../../components/ui";
 import { api, ApiError, downloadFile } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
 import { dayMonth, daysLeftLabel, fmtDate, fmtDateTime, fromLocalInput, timeAgo, toLocalInput } from "../../lib/format";
 import { useApi, useDocumentTitle, useForm, useQueryState } from "../../lib/hooks";
+import { locateMe } from "../../lib/maps";
 import { useMeta } from "../../lib/meta";
 import type { Interview, Paginated } from "../../lib/types";
 import { SkillsInput } from "../student/Profile";
@@ -85,7 +87,10 @@ export function CompanyProfile() {
   useEffect(() => { if (data) f.setValues({ ...data, industry: data.industry ?? "", city: data.city ?? "", founded_year: data.founded_year ?? "" }); /* eslint-disable-next-line */ }, [data]);
   if (!data || !meta) return <Loading />;
   const v = f.values;
-  const keys = ["name", "tagline", "description", "industry", "website", "company_size", "founded_year", "city", "address", "contact_name", "contact_phone", "linkedin_url"];
+  const keys = ["name", "tagline", "description", "industry", "website", "company_size", "founded_year", "city", "address", "contact_name", "contact_phone", "linkedin_url", "address_public"];
+  const pin = v.latitude != null && v.latitude !== "" ? { lat: Number(v.latitude), lng: Number(v.longitude) } : null;
+  const cityRow = meta.cities.find((c) => String(c.id) === String(v.city));
+  const cityCenter = cityRow?.latitude != null ? { lat: Number(cityRow.latitude), lng: Number(cityRow.longitude) } : null;
   return (
     <>
       <div className="d-flex justify-content-between align-items-center mb-4 flex-wrap gap-2">
@@ -99,6 +104,9 @@ export function CompanyProfile() {
         body.industry = v.industry ? Number(v.industry) : null;
         body.city = v.city ? Number(v.city) : null;
         body.founded_year = v.founded_year ? Number(v.founded_year) : null;
+        body.latitude = pin ? pin.lat.toFixed(6) : null;
+        body.longitude = pin ? pin.lng.toFixed(6) : null;
+        body.address_public = !!v.address_public;
         if (data.is_verified) delete body.name;
         try { setData(await f.submit(() => api("/company/profile/", { method: "PATCH", body }))); toast("Company profile updated."); reloadUser(); } catch { /* inline */ }
       }}>
@@ -131,7 +139,26 @@ export function CompanyProfile() {
             <div className="col-md-4"><SelectField label="Company size" value={v.company_size} onChange={(x) => f.set("company_size", x)} empty="Choose…" options={meta.choices.company_size} /></div>
             <div className="col-md-4"><TextField label="Founded year" type="number" value={v.founded_year} onChange={(x) => f.set("founded_year", x)} error={f.errors.founded_year} /></div>
             <div className="col-md-4"><SelectField label="Headquarters city" value={v.city} onChange={(x) => f.set("city", x)} empty="Choose…" options={meta.cities.map((c) => ({ value: String(c.id), label: `${c.name}, ${c.state}` }))} /></div>
-            <div className="col-12"><TextField label="Address" value={v.address} onChange={(x) => f.set("address", x)} /></div>
+            <div className="col-12"><TextField label="Office address" value={v.address} onChange={(x) => f.set("address", x)} /></div>
+            <div className="col-12 mb-3">
+              <div className="d-flex justify-content-between align-items-end flex-wrap gap-2 mb-2">
+                <div>
+                  <div className="form-label mb-0">Office location on the map</div>
+                  <div className="form-text mt-0">Click the map to drop a pin, then drag it to your entrance. Students use it for directions on the <Link to="/map">companies map</Link>.</div>
+                </div>
+                <div className="d-flex gap-2">
+                  <button type="button" className="btn btn-outline-primary btn-sm" onClick={async () => {
+                    try { const p = await locateMe(); f.setValues((x) => ({ ...x, latitude: p.lat.toFixed(6), longitude: p.lng.toFixed(6) })); }
+                    catch (err: any) { toast(err.message, "danger"); }
+                  }}><i className="bi bi-crosshair me-1" />Use my location</button>
+                  {pin && <button type="button" className="btn btn-ghost btn-sm" onClick={() => f.setValues((x) => ({ ...x, latitude: null, longitude: null }))}>Remove pin</button>}
+                </div>
+              </div>
+              <PinPicker value={pin} center={cityCenter} onChange={(p) => f.setValues((x) => ({ ...x, latitude: p.lat.toFixed(6), longitude: p.lng.toFixed(6) }))} />
+              {f.errors.latitude && <div className="invalid-feedback d-block">{f.errors.latitude}</div>}
+              <div className="form-text">{pin ? `Pinned at ${pin.lat.toFixed(5)}, ${pin.lng.toFixed(5)}.` : "No pin yet – you'll appear at your headquarters city's centre."}</div>
+              <CheckField className="mt-2" label="Show the office address publicly (recommended, so students get exact directions)" checked={!!v.address_public} onChange={(x) => f.set("address_public", x)} />
+            </div>
             <div className="col-md-6"><TextField label="Contact person" value={v.contact_name} onChange={(x) => f.set("contact_name", x)} /></div>
             <div className="col-md-6"><TextField label="Contact phone" type="tel" value={v.contact_phone} onChange={(x) => f.set("contact_phone", x)} /></div>
           </div>

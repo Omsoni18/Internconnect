@@ -1,6 +1,6 @@
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.db.models import Count, Q
+from django.db.models import Avg, Count, Q
 from django.http import Http404
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -27,6 +27,9 @@ from notifications.services import notify_many
 
 from .models import CompanyProfile, CompanyVerification, Review
 
+# (min_lat, min_lng, max_lat, max_lng) - generous box around India incl. islands.
+INDIA_BOUNDS = (6.0, 68.0, 37.6, 97.5)
+
 FREE_MAIL_DOMAINS = {"gmail.com", "yahoo.com", "yahoo.co.in", "outlook.com", "hotmail.com", "rediffmail.com",
                      "live.com", "icloud.com", "proton.me", "protonmail.com"}
 
@@ -44,7 +47,8 @@ class CompanyProfileSerializer(serializers.ModelSerializer):
         model = CompanyProfile
         fields = ["id", "name", "slug", "logo", "tagline", "description", "industry", "industry_name", "website",
                   "company_size", "size_label", "founded_year", "city", "city_name", "address", "contact_name",
-                  "contact_phone", "linkedin_url", "is_verified", "is_suspended"]
+                  "contact_phone", "linkedin_url", "latitude", "longitude", "address_public", "is_verified",
+                  "is_suspended"]
         read_only_fields = ["slug", "is_verified", "is_suspended"]
 
     def get_logo(self, obj):
@@ -52,6 +56,16 @@ class CompanyProfileSerializer(serializers.ModelSerializer):
 
     def get_city_name(self, obj):
         return str(obj.city) if obj.city else None
+
+    def validate(self, attrs):
+        lat = attrs.get("latitude", getattr(self.instance, "latitude", None))
+        lng = attrs.get("longitude", getattr(self.instance, "longitude", None))
+        if (lat is None) != (lng is None):
+            raise serializers.ValidationError({"latitude": "Set both latitude and longitude, or clear both."})
+        if lat is not None and not (INDIA_BOUNDS[0] <= float(lat) <= INDIA_BOUNDS[2]
+                                    and INDIA_BOUNDS[1] <= float(lng) <= INDIA_BOUNDS[3]):
+            raise serializers.ValidationError({"latitude": "The office pin must be inside India."})
+        return attrs
 
     def validate_name(self, value):
         if self.instance and self.instance.is_verified and value != self.instance.name:
@@ -208,8 +222,12 @@ def public_profile(request, slug):
         can_review = (Application.objects.filter(student=sp, internship__company=cp).exists()
                       and not Review.objects.filter(student=sp, company=cp).exists())
     data = CompanyProfileSerializer(cp).data
-    for private in ("contact_name", "contact_phone", "address"):
+    for private in ("contact_name", "contact_phone"):
         data.pop(private)
+    if not cp.address_public:
+        data["address"] = ""
+    data["location"] = map_location(cp)
+    data["review_count"] = cp.reviews.filter(is_visible=True).count()
     data.update({
         "average_rating": cp.average_rating,
         "listings": InternshipCardSerializer(
@@ -249,3 +267,69 @@ def report_company(request, slug):
                               description=desc[:2000])
     audit(request, "report.created", r, reason=reason)
     return Response({"detail": "Thanks - our trust & safety team will review this company."}, status=201)
+
+
+# ------------------------------------------------------------------ public map
+
+def map_location(cp):
+    """Where to put the company on a map: its exact office pin, else its city centre, else nothing."""
+    if cp.latitude is not None and cp.longitude is not None:
+        return {"lat": float(cp.latitude), "lng": float(cp.longitude), "precise": True}
+    if cp.city_id:
+        return {"lat": float(cp.city.latitude), "lng": float(cp.city.longitude), "precise": False}
+    return None
+
+
+@api_view(["GET"])
+@permission_classes([AllowAny])
+def map_companies(request):
+    """Verified, active companies with a location, for the public map.
+
+    Filters: q (company name / tagline), category (slug of an open listing's category),
+    hiring=1 (only companies with live internships), city (id).
+    """
+    live = Internship.objects.live()
+    qs = (CompanyProfile.objects
+          .filter(is_verified=True, is_suspended=False, user__is_active=True)
+          .filter(Q(latitude__isnull=False) | Q(city__isnull=False))
+          .select_related("city", "industry")
+          .annotate(open_count=Count("internships", filter=Q(internships__in=live), distinct=True),
+                    rating=Avg("reviews__rating", filter=Q(reviews__is_visible=True)),
+                    review_count=Count("reviews", filter=Q(reviews__is_visible=True), distinct=True)))
+    q = (request.query_params.get("q") or "").strip()[:80]
+    if q:
+        qs = qs.filter(Q(name__icontains=q) | Q(tagline__icontains=q) | Q(industry__name__icontains=q))
+    category = request.query_params.get("category")
+    if category:
+        qs = qs.filter(Q(id__in=live.filter(category__slug=category).values("company_id")) | Q(industry__slug=category))
+    city = request.query_params.get("city")
+    if city and city.isdigit():
+        qs = qs.filter(city_id=int(city))
+    if request.query_params.get("hiring") in ("1", "true"):
+        qs = qs.filter(open_count__gt=0)
+
+    companies = list(qs.order_by("-open_count", "name")[:1000])
+    top = {}
+    for i in (live.filter(company__in=companies).select_related("category")
+              .order_by("company_id", "-published_at").values("company_id", "id", "title", "slug", "category__name",
+                                                                "work_mode", "stipend_min", "stipend_max")):
+        top.setdefault(i["company_id"], [])
+        if len(top[i["company_id"]]) < 3:
+            top[i["company_id"]].append({
+                "id": i["id"], "title": i["title"], "slug": i["slug"], "category": i["category__name"],
+                "work_mode": i["work_mode"], "stipend_min": i["stipend_min"], "stipend_max": i["stipend_max"]})
+    results = []
+    for cp in companies:
+        results.append({
+            "id": cp.id, "name": cp.name, "slug": cp.slug, "logo": media_url(cp.logo), "tagline": cp.tagline,
+            "industry_name": cp.industry.name if cp.industry else None,
+            "city_name": str(cp.city) if cp.city else None,
+            "address": cp.address if cp.address_public else "",
+            "location": map_location(cp),
+            "open_count": cp.open_count,
+            "average_rating": round(cp.rating, 2) if cp.rating is not None else None,
+            "review_count": cp.review_count,
+            "internships": top.get(cp.id, []),
+        })
+    from accounts.api import _public_cache
+    return _public_cache(Response({"count": len(results), "results": results}), 60)

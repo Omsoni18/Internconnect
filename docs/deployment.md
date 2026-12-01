@@ -110,6 +110,8 @@ If you don't want Vercel to proxy the API, set `VITE_API_URL=https://<api-host>`
 | `GOOGLE_OAUTH_CLIENT_ID` | `…apps.googleusercontent.com` | Optional |
 | `SMS_BACKEND`, `TWILIO_*` / `MSG91_*` | | Optional; needed for phone login |
 
+**Companies map:** `/map` uses Leaflet with OpenStreetMap tiles by default (no key needed). OSM's tile servers are donated and meant for light use. As traffic grows, set `VITE_MAP_TILE_URL` and `VITE_MAP_TILE_ATTRIBUTION` in Vercel to a commercial provider (MapTiler, Stadia, Mapbox). "Directions" opens Google Maps with no API key. Companies set their office pin in **Company profile**; without one they appear at their city centre, marked approximate.
+
 **Frontend:** see `frontend/.env.example`. Nothing is required in proxy mode. `VITE_API_URL` is only used for direct mode. Only `VITE_*` variables reach the browser, so never put secrets there.
 
 ---

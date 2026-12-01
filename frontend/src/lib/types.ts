@@ -26,6 +26,8 @@ export interface City {
   id: number;
   name: string;
   state: string;
+  latitude?: string | number;
+  longitude?: string | number;
 }
 export interface Category {
   id: number;

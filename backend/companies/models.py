@@ -39,6 +39,11 @@ class CompanyProfile(UUIDModel):
     )
     city = models.ForeignKey("core.City", on_delete=models.SET_NULL, null=True, blank=True, related_name="companies")
     address = models.CharField(max_length=255, blank=True)
+    # Exact office pin for the public map. Optional: without it the company is shown at its city centre.
+    latitude = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
+    longitude = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
+    address_public = models.BooleanField(
+        default=False, help_text="Show the street address on the public page and map (used for directions).")
     contact_name = models.CharField(max_length=120, blank=True)
     contact_phone = models.CharField(max_length=16, blank=True)
     linkedin_url = models.URLField(blank=True)

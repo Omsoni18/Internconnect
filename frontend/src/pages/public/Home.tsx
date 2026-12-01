@@ -45,6 +45,7 @@ export default function Home() {
                 </div>
               </form>
               <div className="d-flex flex-wrap gap-2 mt-3">
+                <Link className="hero-pill hero-pill-accent" to="/map"><i className="bi bi-map" /> Explore companies on map</Link>
                 <Link className="hero-pill" to="/internships?work_mode=remote"><i className="bi bi-house" /> Work from home</Link>
                 <Link className="hero-pill" to="/internships?paid=paid&sort=stipend"><i className="bi bi-cash-coin" /> Highest paying</Link>
                 <Link className="hero-pill" to="/internships?experience=fresher"><i className="bi bi-stars" /> For freshers</Link>

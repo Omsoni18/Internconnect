@@ -130,3 +130,11 @@ export function ConfirmButton({ confirm, onConfirm, className, children, disable
     </button>
   );
 }
+
+export function Stars({ value }: { value: number }) {
+  return (
+    <span className="rating" role="img" aria-label={`${value.toFixed(1)} out of 5 stars`}>
+      {[1, 2, 3, 4, 5].map((n) => <i key={n} aria-hidden="true" className={`bi bi-star${value >= n - 0.25 ? "-fill" : value >= n - 0.75 ? "-half" : ""}`} />)}
+    </span>
+  );
+}
