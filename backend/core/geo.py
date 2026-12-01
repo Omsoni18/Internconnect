@@ -187,7 +187,21 @@ def route(request):
     if mode not in MODES:
         raise ValidationError({"mode": "Use car, bike, foot or transit."})
     if mode in GOOGLE_MODES and (settings.GOOGLE_MAPS_API_KEY or mode != "car"):
-        return _google(o, d, mode)
+        try:
+            return _google(o, d, mode)
+        except GeoUnavailable:
+            # Google refused (invalid/demo key, billing off, quota) or is down: road modes fall back
+            # to the free router so directions keep working; transit has no free equivalent.
+            if mode == "transit":
+                raise
+            logger.warning("google routes unavailable; falling back to OSRM for %s", mode)
+            resp = _osrm(o, d, "car")
+            resp.data = {**resp.data, "mode": mode, "fallback": True}
+            return resp
+    return _osrm(o, d, mode)
+
+
+def _osrm(o, d, mode):
     coords = f"{o[1]},{o[0]};{d[1]},{d[0]}"
     url = settings.ROUTER_URL.format(mode=mode, coords=coords) + "?overview=full&geometries=geojson&steps=true"
 

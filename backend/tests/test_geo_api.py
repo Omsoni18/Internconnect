@@ -124,3 +124,24 @@ class GoogleRoadTests(BaseTestCase):
             self.assertEqual(self.client.get(self.url("/geo/route/?from=12.97,77.59&to=12.93,77.62&mode=car")).status_code, 200)
         self.assertIn("routed-car", m.call_args[0][0].full_url)
         self.assertEqual(self.client.get(self.url("/geo/route/?from=12.97,77.59&to=12.93,77.62&mode=two_wheeler")).status_code, 400)
+
+
+class GoogleFallbackTests(BaseTestCase):
+    def test_bad_key_falls_back_to_free_router_for_road_modes(self):
+        import urllib.error
+
+        from django.test import override_settings
+
+        def fake_open(req, timeout=0):
+            url = getattr(req, "full_url", req)
+            if "googleapis" in url:
+                raise urllib.error.HTTPError(url, 403, "API key not valid", {}, io.BytesIO(b"{}"))
+            return io.BytesIO(json.dumps(OSRM).encode())
+
+        with override_settings(GOOGLE_MAPS_API_KEY="demo-key"), mock.patch("urllib.request.urlopen", side_effect=fake_open):
+            r = self.client.get(self.url("/geo/route/?from=12.97,77.59&to=12.93,77.62&mode=two_wheeler"))
+            self.assertEqual(r.status_code, 200, r.content)
+            self.assertEqual((r.json()["mode"], r.json()["fallback"]), ("two_wheeler", True))
+            r = self.client.get(self.url("/geo/route/?from=12.97,77.59&to=12.93,77.62&mode=car"))
+            self.assertEqual(r.status_code, 200)
+            self.assertEqual(self.client.get(self.url("/geo/route/?from=12.97,77.59&to=12.93,77.62&mode=transit")).status_code, 503)
