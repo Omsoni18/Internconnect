@@ -35,6 +35,14 @@ for _var in ("RENDER_EXTERNAL_HOSTNAME", "RAILWAY_PUBLIC_DOMAIN"):
 FRONTEND_URL = env("FRONTEND_URL", default="http://localhost:5173").rstrip("/")
 # Browser origins allowed to call the API with credentials (the Vercel domain(s)).
 FRONTEND_ORIGINS = env("FRONTEND_ORIGINS") or [FRONTEND_URL]
+# The frontend proxies /api through its own domain (Vercel rewrites), and some proxies keep the
+# browser's Host header - accept the frontend's own hostnames too.
+from urllib.parse import urlparse as _urlparse  # noqa: E402
+
+for _origin in [*FRONTEND_ORIGINS, FRONTEND_URL]:
+    _h = _urlparse(_origin).hostname
+    if _h and _h not in ALLOWED_HOSTS:
+        ALLOWED_HOSTS.append(_h)
 
 INSTALLED_APPS = [
     "django.contrib.admin",
