@@ -20,7 +20,7 @@ STATUS_MESSAGES = {
 @transaction.atomic
 def apply(request, student, internship, resume, cover_letter="", availability=""):
     if not internship.is_live:
-        raise ValidationError("This internship is no longer accepting applications.")
+        raise ValidationError(f"This {internship.get_kind_display().lower()} is no longer accepting applications.")
     if resume.student_id != student.pk:
         raise ValidationError("Invalid resume.")
     try:
@@ -30,7 +30,7 @@ def apply(request, student, internship, resume, cover_letter="", availability=""
                 cover_letter=cover_letter, availability=availability,
             )
     except IntegrityError:
-        raise ValidationError("You have already applied to this internship.")
+        raise ValidationError(f"You have already applied to this {internship.get_kind_display().lower()}.")
     ApplicationStatusHistory.objects.create(application=app, to_status=app.status, changed_by=request.user)
     audit(request, "application.created", app)
     notify(

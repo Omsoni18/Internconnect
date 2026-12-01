@@ -48,8 +48,9 @@ export function Navbar() {
         </button>
         <div className={`collapse navbar-collapse ${open ? "show" : ""}`} id="mainNav">
           <ul className="navbar-nav me-auto ms-lg-4 gap-lg-1">
-            <li className="nav-item"><NavLink className={nl} to="/internships">Find internships</NavLink></li>
-            <li className="nav-item"><NavLink className={nl} to="/map"><i className="bi bi-map me-1" />Map</NavLink></li>
+            <li className="nav-item"><NavLink className={nl} to="/internships">Internships</NavLink></li>
+            <li className="nav-item"><NavLink className={nl} to="/jobs">Jobs</NavLink></li>
+            <li className="nav-item"><NavLink className={nl} to="/map"><i className="bi bi-map me-1" />Explore map</NavLink></li>
             {user?.role === "student" && (
               <>
                 <li className="nav-item"><NavLink className={nl} to="/applications">My applications</NavLink></li>
@@ -58,7 +59,7 @@ export function Navbar() {
             )}
             {user?.role === "company" && (
               <>
-                <li className="nav-item"><NavLink className={nl} to="/company/internships">My listings</NavLink></li>
+                <li className="nav-item"><NavLink className={nl} to="/company/internships">Listings</NavLink></li>
                 <li className="nav-item"><NavLink className={nl} to="/company/applications">Applicants</NavLink></li>
               </>
             )}
@@ -75,7 +76,10 @@ export function Navbar() {
                   {user.unread_notifications > 0 && <span className="notif-dot">{user.unread_notifications}</span>}
                 </Link>
                 {user.role === "company" && (
-                  <Link className="btn btn-accent d-none d-sm-inline-flex" to="/company/internships/new"><i className="bi bi-plus-lg me-1" />Post internship</Link>
+                  <>
+                    <Link className="btn btn-accent d-none d-sm-inline-flex" to="/company/internships/new"><i className="bi bi-plus-lg me-1" />Post internship</Link>
+                    <Link className="btn btn-outline-primary d-none d-xxl-inline-flex" to="/company/jobs/new"><i className="bi bi-briefcase me-1" />Post a job</Link>
+                  </>
                 )}
                 <div className="dropdown" ref={menuRef}>
                   <button className="btn btn-ghost d-flex align-items-center gap-2 px-2" aria-expanded={menu} aria-haspopup="menu" aria-label="Account menu" onClick={(e) => { e.stopPropagation(); setMenu(!menu); }}>
@@ -220,6 +224,7 @@ const SIDEBARS: Record<string, { label?: string; to?: string; icon?: string; tex
     { label: "Student" },
     { to: "/student/dashboard", icon: "grid", text: "Dashboard" },
     { to: "/internships", icon: "search", text: "Find internships" },
+    { to: "/jobs", icon: "briefcase", text: "Find jobs" },
     { to: "/map", icon: "map", text: "Companies map" },
     { to: "/applications", icon: "send", text: "Applications" },
     { to: "/interviews", icon: "calendar-event", text: "Interviews" },
@@ -234,7 +239,8 @@ const SIDEBARS: Record<string, { label?: string; to?: string; icon?: string; tex
   company: [
     { label: "Employer" },
     { to: "/company/dashboard", icon: "grid", text: "Dashboard" },
-    { to: "/company/internships", icon: "briefcase", text: "Listings" },
+    { to: "/company/internships", icon: "mortarboard", text: "Internships" },
+    { to: "/company/jobs", icon: "briefcase", text: "Jobs" },
     { to: "/company/applications", icon: "people", text: "Applicants" },
     { to: "/company/interviews", icon: "calendar-event", text: "Interviews" },
     { label: "Company" },

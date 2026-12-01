@@ -7,6 +7,8 @@ from rest_framework import serializers
 from core.media import media_url
 from core.models import City
 
+from companies.models import CompanyBranch
+
 from .models import Category, Internship, Skill
 
 
@@ -56,10 +58,13 @@ class InternshipCardSerializer(serializers.ModelSerializer):
     stipend = serializers.CharField(source="stipend_display", read_only=True)
     days_left = serializers.IntegerField(read_only=True)
     distance_km = serializers.SerializerMethodField()
+    branch_name = serializers.CharField(source="branch.name", read_only=True, default=None)
+    kind_label = serializers.CharField(source="get_kind_display", read_only=True)
+    type_label = serializers.CharField(source="get_internship_type_display", read_only=True)
 
     class Meta:
         model = Internship
-        fields = ["id", "slug", "title", "company", "category", "city", "location", "work_mode", "internship_type",
+        fields = ["id", "kind", "kind_label", "type_label", "salary_min", "salary_max", "branch_name", "slug", "title", "company", "category", "city", "branch", "location", "work_mode", "internship_type",
                   "is_paid", "stipend_min", "stipend_max", "stipend", "duration_months", "experience", "deadline",
                   "days_left", "published_at", "distance_km"]
 
@@ -86,11 +91,12 @@ class InternshipWriteSerializer(serializers.ModelSerializer):
 
     category = serializers.PrimaryKeyRelatedField(queryset=Category.objects.filter(is_active=True))
     city = serializers.PrimaryKeyRelatedField(queryset=City.objects.all(), allow_null=True, required=False)
+    branch = serializers.PrimaryKeyRelatedField(queryset=CompanyBranch.objects.all(), allow_null=True, required=False)
     skills = SkillNamesField()
 
     class Meta:
         model = Internship
-        fields = ["title", "category", "description", "responsibilities", "requirements", "perks", "skills",
+        fields = ["kind", "branch", "salary_min", "salary_max", "title", "category", "description", "responsibilities", "requirements", "perks", "skills",
                   "work_mode", "city", "address", "internship_type", "is_paid", "stipend_min", "stipend_max",
                   "duration_months", "openings", "qualification", "experience", "start_date", "deadline"]
 
@@ -99,7 +105,20 @@ class InternshipWriteSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("Deadline cannot be in the past.")
         return value
 
+    def validate_branch(self, value):
+        company = self.context.get("company")
+        if value is not None and (company is None or value.company_id != company.pk):
+            raise serializers.ValidationError("Choose one of your own offices.")
+        return value
+
     def validate(self, attrs):
+        if self.instance is not None and "kind" in attrs and attrs["kind"] != self.instance.kind:
+            raise serializers.ValidationError({"kind": "An internship can't be turned into a job (or back). Create a new listing."})
+        branch = attrs.get("branch", getattr(self.instance, "branch", None))
+        if branch is not None and attrs.get("work_mode", getattr(self.instance, "work_mode", None)) != Internship.WorkMode.REMOTE:
+            attrs["city"] = branch.city  # the office decides the city
+            if not attrs.get("address"):
+                attrs["address"] = branch.address
         data = {k: v for k, v in attrs.items() if k != "skills"}
         obj = copy.copy(self.instance) if self.instance is not None else Internship()
         for k, v in data.items():
@@ -111,6 +130,9 @@ class InternshipWriteSerializer(serializers.ModelSerializer):
             obj.clean()
         except DjangoValidationError as exc:
             raise serializers.ValidationError(exc.message_dict)
+        # clean() normalises pay fields per kind; copy them back.
+        for f in ("is_paid", "stipend_min", "stipend_max", "salary_min", "salary_max", "duration_months"):
+            attrs[f] = getattr(obj, f)
         if not obj.is_paid:
             attrs["stipend_min"] = attrs["stipend_max"] = 0
         return attrs
@@ -140,4 +162,5 @@ class ManageInternshipSerializer(InternshipDetailSerializer):
     city_id = serializers.IntegerField(read_only=True, allow_null=True)
 
     class Meta(InternshipDetailSerializer.Meta):
-        fields = InternshipDetailSerializer.Meta.fields + ["n_apps", "n_new", "category_id", "city_id", "closed_at"]
+        fields = InternshipDetailSerializer.Meta.fields + ["n_apps", "n_new", "category_id", "city_id", "branch_id",
+                                                           "closed_at"]

@@ -86,6 +86,8 @@ urlpatterns = [
     path("company/profile/logo/", companies.logo),
     path("company/verifications/", companies.verifications),
     path("company/dashboard/", companies.dashboard),
+    path("company/branches/", companies.branches),
+    path("company/branches/<uuid:pk>/", companies.branch_detail),
     path("companies/map/", companies.map_companies),
     path("places/map/", companies.places_map),
     path("geo/search/", geo.search),

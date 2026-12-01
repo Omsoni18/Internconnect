@@ -17,6 +17,7 @@ import sys
 import time
 import uuid
 import zlib
+from datetime import date, timedelta
 from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
@@ -407,6 +408,42 @@ def main():
             assert "Priya Sharma" in dl.value.path().read_text()
         _()
 
+        @step("Company adds an office, posts a job there; student applies from /jobs")
+        def _():
+            job = f"Junior Business Analyst {RUN}"
+            c.goto(f"{BASE}/company/profile")
+            c.get_by_role("button", name="Add office").click()
+            c.get_by_label("Office name").fill("Andheri office")
+            c.locator("#offices").get_by_label("City").select_option(label="Mumbai, Maharashtra")
+            c.locator("#offices").get_by_label("Address").fill("Andheri East, Mumbai 400069")
+            c.locator("#offices .pin-picker").click(position={"x": 200, "y": 150})
+            c.get_by_role("button", name="Add office", exact=True).last.click()
+            toast(c, "Office added")
+            c.goto(f"{BASE}/company/jobs/new")
+            c.get_by_label("Title").fill(job)
+            c.get_by_label("Category").select_option(label="Commerce")
+            c.get_by_label("Description").fill("Full-time analyst role working with our finance team.")
+            c.get_by_label("Office").select_option(label="Andheri office (Mumbai)")
+            c.get_by_label("Employment type").select_option(label="Full-time")
+            c.get_by_label("Minimum salary (₹ LPA)").fill("4")
+            c.get_by_label("Maximum salary (₹ LPA)").fill("6")
+            c.get_by_label("Application deadline").fill((date.today() + timedelta(days=21)).isoformat())
+            c.get_by_role("button", name="Save & publish").click()
+            toast(c, "Your job is live")
+            expect(c.get_by_role("row", name=re.compile(job))).to_contain_text("₹4 - 6 LPA")
+            s.goto(f"{BASE}/jobs?q={RUN}")
+            expect(s.get_by_text("1 job found")).to_be_visible()
+            s.get_by_role("link", name=job).click()
+            expect(s.get_by_text("Job vacancy")).to_be_visible()
+            expect(s.get_by_text("Andheri office · Mumbai, Maharashtra").first).to_be_visible()
+            s.get_by_role("link", name="Apply now").click()
+            s.get_by_label(re.compile("I confirm")).check()
+            s.get_by_role("button", name="Submit application").click()
+            expect(s).to_have_url(re.compile("/applications/"))
+            c.goto(f"{BASE}/company/applications?kind=job")
+            expect(c.get_by_role("row", name=re.compile(job))).to_contain_text("Priya Sharma")
+        _()
+
         @step("Password reset by email, then sign in with the new password")
         def _():
             logout(c)
@@ -450,7 +487,9 @@ def main():
         browser.close()
 
     print(f"\n{len(steps)} end-to-end steps passed.")
-    noise = [e for e in console_errors if "Failed to load resource" not in e]
+    # Third-party map tiles may be unreachable from CI/sandboxes; the app handles that gracefully.
+    map_hosts = ("tiles.openfreemap.org", "arcgisonline.com")
+    noise = [e for e in console_errors if "Failed to load resource" not in e and not any(h in e for h in map_hosts)]
     if noise:
         print("Console errors:\n  " + "\n  ".join(noise))
         sys.exit(1)

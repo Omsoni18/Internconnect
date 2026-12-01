@@ -88,7 +88,7 @@ class CompanyApplicationViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin
         qs = (Application.objects.filter(internship__company=self.request.user.company_profile)
               .exclude(status=Application.Status.WITHDRAWN)
               .select_related("student__user", "student__city", "internship__company", "internship__category",
-                              "internship__city", "resume").order_by("-created_at"))
+                              "internship__city", "internship__branch", "resume").order_by("-created_at"))
         if self.action != "list":
             return qs
         p = self.request.query_params
@@ -97,6 +97,8 @@ class CompanyApplicationViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin
             qs = qs.filter(internship_id=iid) if iid else qs.none()
         if p.get("status") in Application.Status.values:
             qs = qs.filter(status=p["status"])
+        if p.get("kind") in ("internship", "job"):
+            qs = qs.filter(internship__kind=p["kind"])
         if q := (p.get("q") or "").strip():
             qs = qs.filter(Q(student__user__full_name__icontains=q) | Q(student__user__email__icontains=q)
                            | Q(student__skills__name__icontains=q)).distinct()

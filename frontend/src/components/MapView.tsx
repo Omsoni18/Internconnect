@@ -89,7 +89,7 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
     for (const f of m.querySourceFeatures("points")) {
       const p = f.properties as any;
       const [lng, lat] = (f.geometry as any).coordinates as [number, number];
-      const key = p.cluster ? `cluster:${p.cluster_id}` : `${p.kind}:${p.id}`;
+      const key = p.cluster ? `cluster:${p.cluster_id}` : p.key;
       if (seen.has(key)) continue;
       seen.add(key);
       if (markers.current.has(key)) continue;
@@ -109,7 +109,8 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
         const pick = (e: Event) => { e.stopPropagation(); live.current.onSelect({ kind: p.kind, id: p.id }); };
         node.addEventListener("click", pick);
         node.addEventListener("keydown", (e) => { if ((e as KeyboardEvent).key === "Enter") pick(e); });
-        if (key === live.current.selKey) node.classList.add("active");
+        node.dataset.sel = `${p.kind}:${p.id}`;
+        if (node.dataset.sel === live.current.selKey) node.classList.add("active");
       }
       markers.current.set(key, new maplibregl.Marker({ element: node, anchor: p.cluster ? "center" : "bottom" }).setLngLat([lng, lat]).addTo(m));
     }
@@ -139,10 +140,14 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
     data.current = {
       type: "FeatureCollection",
       features: [
-        ...companies.map((c) => ({ type: "Feature", geometry: { type: "Point", coordinates: [c.location.lng, c.location.lat] },
-          properties: { kind: "company", id: c.id, name: c.name, logo: c.logo || "", open_count: c.open_count } })),
+        ...companies.flatMap((c) => [
+          { type: "Feature", geometry: { type: "Point", coordinates: [c.location.lng, c.location.lat] },
+            properties: { kind: "company", key: `company:${c.id}`, id: c.id, name: c.name, logo: c.logo || "", open_count: c.open_count } },
+          ...(c.branches || []).map((b) => ({ type: "Feature", geometry: { type: "Point", coordinates: [b.location.lng, b.location.lat] },
+            properties: { kind: "company", key: `company:${c.id}:${b.id}`, id: c.id, name: `${c.name} · ${b.name}`, logo: c.logo || "", open_count: 0 } })),
+        ]),
         ...places.map((p) => ({ type: "Feature", geometry: { type: "Point", coordinates: [p.location.lng, p.location.lat] },
-          properties: { kind: "place", id: p.id, name: p.name } })),
+          properties: { kind: "place", key: `place:${p.id}`, id: p.id, name: p.name } })),
       ],
     };
     const src = map.current?.getSource("points") as GeoJSONSource | undefined;
@@ -164,7 +169,7 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
   }, [fitKey]);
 
   useEffect(() => {
-    markers.current.forEach((mk, key) => mk.getElement().classList.toggle("active", key === selKey));
+    markers.current.forEach((mk) => mk.getElement().classList.toggle("active", mk.getElement().dataset.sel === selKey));
     if (!selection || route) return;
     const item = selection.kind === "company" ? companies.find((c) => c.id === selection.id) : places.find((p) => p.id === selection.id);
     if (!item) return;

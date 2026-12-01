@@ -82,7 +82,23 @@ class InternshipQuerySet(models.QuerySet):
         )
 
 
+def _lpa(n):
+    """Annual INR -> '4.5' (lakh per annum)."""
+    v = n / 100000
+    return f"{v:.1f}".rstrip("0").rstrip(".")
+
+
 class Internship(UUIDModel):
+    """An opportunity a company publishes: an internship or a job vacancy (``kind``).
+
+    Both share search, applications, interviews and moderation; pay is a monthly stipend for
+    internships and an annual salary (CTC) for jobs.
+    """
+
+    class Kind(models.TextChoices):
+        INTERNSHIP = "internship", "Internship"
+        JOB = "job", "Job"
+
     class Status(models.TextChoices):
         DRAFT = "draft", "Draft"
         PUBLISHED = "published", "Published"
@@ -101,6 +117,7 @@ class Internship(UUIDModel):
     class Type(models.TextChoices):
         FULL_TIME = "full_time", "Full-time"
         PART_TIME = "part_time", "Part-time"
+        CONTRACT = "contract", "Contract"
 
     class Qualification(models.TextChoices):
         ANY = "any", "Any"
@@ -113,8 +130,13 @@ class Internship(UUIDModel):
         FRESHER = "fresher", "Freshers welcome"
         SOME = "some", "Some prior experience (0-6 months)"
         EXPERIENCED = "experienced", "6+ months experience"
+        YEARS_1_3 = "1_3", "1-3 years"
+        YEARS_3_PLUS = "3_plus", "3+ years"
 
+    kind = models.CharField(max_length=12, choices=Kind.choices, default=Kind.INTERNSHIP, db_index=True)
     company = models.ForeignKey("companies.CompanyProfile", on_delete=models.CASCADE, related_name="internships")
+    branch = models.ForeignKey("companies.CompanyBranch", on_delete=models.SET_NULL, null=True, blank=True,
+                               related_name="listings", help_text="Office this role is based at")
     title = models.CharField(max_length=150)
     slug = models.SlugField(max_length=170)
     category = models.ForeignKey(Category, on_delete=models.PROTECT, related_name="internships")
@@ -132,7 +154,10 @@ class Internship(UUIDModel):
     is_paid = models.BooleanField(default=True, db_index=True)
     stipend_min = models.PositiveIntegerField(default=0, help_text="Monthly, in INR")
     stipend_max = models.PositiveIntegerField(default=0, help_text="Monthly, in INR")
-    duration_months = models.PositiveSmallIntegerField(validators=[MinValueValidator(1), MaxValueValidator(24)])
+    salary_min = models.PositiveIntegerField(default=0, help_text="Jobs: annual CTC in INR")
+    salary_max = models.PositiveIntegerField(default=0, help_text="Jobs: annual CTC in INR")
+    duration_months = models.PositiveSmallIntegerField(null=True, blank=True,
+                                                       validators=[MinValueValidator(1), MaxValueValidator(24)])
     openings = models.PositiveSmallIntegerField(default=1, validators=[MinValueValidator(1), MaxValueValidator(1000)])
     qualification = models.CharField(max_length=10, choices=Qualification.choices, default=Qualification.ANY)
     experience = models.CharField(max_length=12, choices=Experience.choices, default=Experience.FRESHER)
@@ -160,26 +185,37 @@ class Internship(UUIDModel):
         ]
         constraints = [
             models.CheckConstraint(condition=models.Q(stipend_max__gte=models.F("stipend_min")), name="stipend_range_valid"),
+            models.CheckConstraint(condition=models.Q(salary_max__gte=models.F("salary_min")), name="salary_range_valid"),
         ]
 
     def __str__(self):
         return f"{self.title} @ {self.company.name}"
 
     def clean(self):
-        if self.is_paid and self.stipend_max <= 0:
+        if self.kind == self.Kind.JOB:
+            if self.salary_max <= 0:
+                raise ValidationError({"salary_max": "Jobs need a salary (annual CTC)."})
+            if self.salary_max < self.salary_min:
+                raise ValidationError({"salary_max": "Maximum salary must be at least the minimum."})
+            self.is_paid, self.stipend_min, self.stipend_max, self.duration_months = True, 0, 0, None
+        else:
+            self.salary_min = self.salary_max = 0
+            if not self.duration_months:
+                raise ValidationError({"duration_months": "Internships need a duration."})
+        if self.is_paid and self.kind == self.Kind.INTERNSHIP and self.stipend_max <= 0:
             raise ValidationError({"stipend_max": "Paid internships need a stipend amount."})
         if not self.is_paid:
             self.stipend_min = self.stipend_max = 0
         if self.stipend_max < self.stipend_min:
             raise ValidationError({"stipend_max": "Maximum stipend must be at least the minimum."})
         if self.work_mode != self.WorkMode.REMOTE and not self.city_id:
-            raise ValidationError({"city": "On-site and hybrid internships need a city."})
+            raise ValidationError({"city": "On-site and hybrid roles need a city."})
         if self.start_date and self.deadline and self.start_date < self.deadline:
             raise ValidationError({"start_date": "Start date should be on or after the application deadline."})
 
     def save(self, *args, **kwargs):
         if not self.slug:
-            self.slug = slugify(self.title)[:170] or "internship"
+            self.slug = slugify(self.title)[:170] or self.kind
         if self.status == self.Status.PUBLISHED and not self.published_at:
             self.published_at = timezone.now()
         super().save(*args, **kwargs)
@@ -213,6 +249,11 @@ class Internship(UUIDModel):
 
     @property
     def stipend_display(self):
+        """Pay as shown to students: monthly stipend (internships) or annual salary (jobs)."""
+        if self.kind == self.Kind.JOB:
+            if self.salary_min and self.salary_min != self.salary_max:
+                return f"₹{_lpa(self.salary_min)} - {_lpa(self.salary_max)} LPA"
+            return f"₹{_lpa(self.salary_max)} LPA"
         if not self.is_paid:
             return "Unpaid"
         if self.stipend_min and self.stipend_min != self.stipend_max:
@@ -223,7 +264,8 @@ class Internship(UUIDModel):
     def location_display(self):
         if self.work_mode == self.WorkMode.REMOTE:
             return "Remote"
-        return f"{self.city.name}, {self.city.state}" if self.city else "-"
+        base = f"{self.city.name}, {self.city.state}" if self.city else "-"
+        return f"{self.branch.name} · {base}" if self.branch_id and self.branch else base
 
     @property
     def perks_list(self):

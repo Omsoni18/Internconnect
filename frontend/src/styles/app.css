@@ -410,3 +410,11 @@ footer.site h6 { color: #fff; font-weight: 700; }
   .map-main .maplibregl-ctrl-bottom-right { margin-bottom: 56px; }
   .has-selection .maplibregl-ctrl-bottom-right, .has-selection .maplibregl-ctrl-bottom-left { display: none; }
 }
+.kind-switch { display: inline-flex; background: #fff; border: 1px solid var(--ic-grey-200); border-radius: 12px; padding: 3px; gap: 3px; }
+.kind-switch a, .kind-switch button { padding: .4rem .9rem; border-radius: 9px; font-weight: 600; font-size: .9rem; color: var(--ic-muted); text-decoration: none; border: 0; background: transparent; }
+.kind-switch .active { background: var(--ic-navy-800); color: #fff; }
+.map-row-count.job { background: var(--ic-blue-50); color: var(--ic-navy-700); }
+.kind-switch.w-100 { display: flex; }
+.ic-nav .nav-link, .ic-nav .btn { white-space: nowrap; }
+.map-filters > * { flex-shrink: 0; }
+.map-filters .form-select { padding-right: 2rem; }

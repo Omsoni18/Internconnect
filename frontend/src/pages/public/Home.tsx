@@ -145,7 +145,7 @@ export default function Home() {
             <h2 className="h3 mb-2">Hiring interns?</h2>
             <p className="mb-0">Post free listings, screen applicants, schedule interviews and hire, all from one dashboard.</p>
           </div>
-          <Link className="btn btn-accent btn-lg" to="/signup?role=company">Post an internship</Link>
+          <Link className="btn btn-accent btn-lg" to="/signup?role=company">Post internships &amp; jobs</Link>
         </div>
       </section>
     </>

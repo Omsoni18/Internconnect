@@ -7,6 +7,27 @@ export interface MapLocation extends LatLng {
   precise: boolean;
 }
 
+export interface MapListing {
+  id: string;
+  title: string;
+  slug: string;
+  kind: "internship" | "job";
+  category: string;
+  work_mode: string;
+  type_label: string;
+  pay: string;
+  is_paid: boolean;
+  branch_name: string | null;
+}
+
+export interface MapBranch {
+  id: string;
+  name: string;
+  address: string;
+  city_name: string;
+  location: MapLocation;
+}
+
 export interface MapCompany {
   id: string;
   name: string;
@@ -18,9 +39,12 @@ export interface MapCompany {
   address: string;
   location: MapLocation;
   open_count: number;
+  jobs_count: number;
+  internships_count: number;
   average_rating: number | null;
   review_count: number;
-  internships: { id: string; title: string; slug: string; category: string; work_mode: string; stipend_min: number; stipend_max: number }[];
+  internships: MapListing[];
+  branches: MapBranch[];
 }
 
 export interface MapPlace {

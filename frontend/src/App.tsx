@@ -65,6 +65,7 @@ const router = createBrowserRouter([
     children: [
       { path: "/", element: <Home /> },
       { path: "/internships", element: <Search /> },
+      { path: "/jobs", element: <Search kind="job" /> },
       { path: "/internships/:id/:slug?", element: <InternshipDetail /> },
       { path: "/companies/:slug", element: <CompanyPublic /> },
       { path: "/map", element: lazyPage(() => import("./pages/public/MapPage"), "default") },
@@ -112,6 +113,9 @@ const router = createBrowserRouter([
               { path: "/company/internships", element: lazyPage(company, "Listings") },
               { path: "/company/internships/new", element: lazyPage(company, "ListingForm") },
               { path: "/company/internships/:id/edit", element: lazyPage(company, "ListingForm") },
+              { path: "/company/jobs", element: lazyPage(company, "JobListings") },
+              { path: "/company/jobs/new", element: lazyPage(company, "JobForm") },
+              { path: "/company/jobs/:id/edit", element: lazyPage(company, "JobForm") },
               { path: "/company/applications", element: lazyPage(company, "Applicants") },
               { path: "/company/applications/:id", element: lazyPage(company, "ApplicantDetail") },
               { path: "/company/interviews", element: lazyPage(company, "CompanyInterviews") },

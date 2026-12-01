@@ -129,3 +129,20 @@ Throttles (per IP / user): anonymous 300/min, user 600/min, auth endpoints 20/mi
 `GET /admin/listings/?moderation=&q=` · `POST /admin/listings/{id}/moderate/` (`action: approve|flag|remove, notes`) ·
 `GET /admin/applications/` · `GET /admin/reports/?status=&target=` · `POST /admin/reports/{id}/resolve/` (`action: resolve|dismiss`) ·
 `GET /admin/audit-logs/?action=&q=`
+
+## Jobs, offices and the map (v2)
+
+| Method | Path | Who | Notes |
+|---|---|---|---|
+| GET | `/internships/?kind=internship\|job` | public | Same search as before; `kind` filters opportunity type. Jobs also accept `salary_min` (annual INR). |
+| POST/PATCH | `/company/internships/` | company | Body takes `kind` (`internship` or `job`, fixed after creation), `branch` (one of your offices), and `salary_min`/`salary_max` (annual CTC, jobs only). |
+| GET | `/company/internships/?kind=job` | company | Manage jobs and internships separately. |
+| GET | `/company/applications/?kind=job` | company | Track applicants per opportunity type. |
+| GET/POST | `/company/branches/` | company | Office list or create one (`name`, `address`, `city`, `latitude`, `longitude` inside India). |
+| PATCH/DELETE | `/company/branches/<id>/` | company | Editing an office moves its on-site listings to the new city. |
+| GET | `/companies/map/?q=&category=&hiring=1&kind=` | public | Verified companies with location, rating, `internships_count`, `jobs_count`, branches and top listings. |
+| GET | `/places/map/?bbox=w,s,e,n` | public | Real offices from OpenStreetMap that aren't on InternConnect yet (zoomed-in viewport only). |
+| GET / POST | `/places/<id>/`, `/places/<id>/claim/` | public / company | Place detail and claim request. |
+| GET/POST | `/admin/place-claims/`, `/admin/place-claims/<id>/` | admin | Review claims (`decision`: approve/reject, `notes`). |
+| GET | `/geo/search/?q=` | public | Address/area search (Photon, cached, throttled). |
+| GET | `/geo/route/?from=lat,lng&to=lat,lng&mode=car\|bike\|foot` | public | Route geometry, distance, duration and turn-by-turn steps (OSRM, cached, throttled). |

@@ -8,18 +8,21 @@ import { useMeta } from "../../lib/meta";
 import type { InternshipCard as Card, Paginated } from "../../lib/types";
 
 const FILTER_KEYS = ["category", "skills", "company", "work_mode", "state", "city", "near", "distance", "paid",
-  "stipend_min", "duration", "internship_type", "qualification", "experience", "deadline_within"];
+  "stipend_min", "salary_min", "duration", "internship_type", "qualification", "experience", "deadline_within"];
 
-export default function Search() {
+export default function Search({ kind = "internship" }: { kind?: "internship" | "job" }) {
+  const isJob = kind === "job";
+  const noun = isJob ? "job" : "internship";
+  const base = isJob ? "/jobs" : "/internships";
   const { meta } = useMeta();
   const [query, update, setSp] = useQueryState();
-  const { data, error, loading, reload } = useApi<Paginated<Card> & { near: { id: number; name: string } | null }>("/internships/", query);
+  const { data, error, loading, reload } = useApi<Paginated<Card> & { near: { id: number; name: string } | null }>("/internships/", { ...query, kind });
   const [draft, setDraft] = useState<Record<string, any>>({});
   const [q, setQ] = useState(query.q || "");
   const [loc, setLoc] = useState(query.location || "");
   const [drawer, setDrawer] = useState(false);
   const cat = meta?.categories.find((c) => c.slug === query.category);
-  useDocumentTitle(cat ? `${cat.name} internships` : "Search internships");
+  useDocumentTitle(cat ? `${cat.name} ${noun}s` : isJob ? "Search jobs" : "Search internships");
 
   useEffect(() => {
     const d: Record<string, any> = {};
@@ -50,12 +53,21 @@ export default function Search() {
         <SelectField label="Distance from" value={draft.near} onChange={set("near")} empty="Choose a city" options={allCities} />
         <SelectField label="Distance" value={draft.distance} onChange={set("distance")} empty="Any distance" options={ch.distance || []} />
         <hr />
-        <SelectField label="Paid / unpaid" value={draft.paid} onChange={set("paid")} empty="Paid & unpaid" options={[{ value: "paid", label: "Paid only" }, { value: "unpaid", label: "Unpaid only" }]} />
-        <SelectField label="Minimum stipend" value={draft.stipend_min} onChange={set("stipend_min")} empty="Any stipend" options={ch.stipend_min || []} />
-        <SelectField label="Duration" value={draft.duration} onChange={set("duration")} empty="Any duration" options={ch.duration || []} />
-        <SelectField label="Internship type" value={draft.internship_type} onChange={set("internship_type")} empty="Full or part-time" options={ch.internship_type || []} />
+        {isJob ? (
+          <>
+            <SelectField label="Minimum salary" value={draft.salary_min} onChange={set("salary_min")} empty="Any salary" options={ch.salary_min || []} />
+            <SelectField label="Employment type" value={draft.internship_type} onChange={set("internship_type")} empty="Any type" options={ch.internship_type || []} />
+          </>
+        ) : (
+          <>
+            <SelectField label="Paid / unpaid" value={draft.paid} onChange={set("paid")} empty="Paid & unpaid" options={[{ value: "paid", label: "Paid only" }, { value: "unpaid", label: "Unpaid only" }]} />
+            <SelectField label="Minimum stipend" value={draft.stipend_min} onChange={set("stipend_min")} empty="Any stipend" options={ch.stipend_min || []} />
+            <SelectField label="Duration" value={draft.duration} onChange={set("duration")} empty="Any duration" options={ch.duration || []} />
+            <SelectField label="Internship type" value={draft.internship_type} onChange={set("internship_type")} empty="Full or part-time" options={(ch.internship_type || []).filter((o) => o.value !== "contract")} />
+          </>
+        )}
         <SelectField label="Qualification" value={draft.qualification} onChange={set("qualification")} empty="Any qualification" options={(ch.qualification || []).filter((o) => o.value !== "any")} />
-        <SelectField label="Experience" value={draft.experience} onChange={set("experience")} empty="Any experience" options={ch.experience || []} />
+        <SelectField label="Experience" value={draft.experience} onChange={set("experience")} empty="Any experience" options={(ch.experience || []).filter((o) => isJob ? ["fresher", "1_3", "3_plus"].includes(o.value) : !["1_3", "3_plus"].includes(o.value))} />
         <SelectField label="Application deadline" value={draft.deadline_within} onChange={set("deadline_within")} empty="Any deadline" options={ch.deadline_within || []} />
         <div className="d-grid gap-2">
           <button className="btn btn-primary" type="submit">Apply filters</button>
@@ -69,7 +81,11 @@ export default function Search() {
     <>
       <header className="page-header pb-5">
         <div className="container">
-          <h1 className="h2 mb-3">{cat ? `${cat.name} internships` : "Find your internship"}</h1>
+          <div className="kind-switch mb-3" role="tablist">
+            <Link role="tab" aria-selected={!isJob} className={!isJob ? "active" : ""} to="/internships"><i className="bi bi-mortarboard me-1" />Internships</Link>
+            <Link role="tab" aria-selected={isJob} className={isJob ? "active" : ""} to="/jobs"><i className="bi bi-briefcase me-1" />Jobs</Link>
+          </div>
+          <h1 className="h2 mb-3">{cat ? `${cat.name} ${noun}s` : isJob ? "Find your first job" : "Find your internship"}</h1>
           <form className="hero-search" role="search" onSubmit={(e) => { e.preventDefault(); update({ q, location: loc }); }}>
             <div className="d-flex flex-column flex-md-row">
               <label className="visually-hidden" htmlFor="s-q">Keyword</label>
@@ -93,7 +109,7 @@ export default function Search() {
           <div className="col-lg-9">
             <div className="result-bar mb-3">
               <div aria-live="polite">
-                <strong>{(data?.count ?? 0).toLocaleString("en-IN")}</strong> internship{data?.count === 1 ? "" : "s"} found
+                <strong>{(data?.count ?? 0).toLocaleString("en-IN")}</strong> {noun}{data?.count === 1 ? "" : "s"} found
                 {data?.near && <span className="text-muted"> · distances from {data.near.name}</span>}
               </div>
               <div className="d-flex align-items-center gap-2">
@@ -105,7 +121,7 @@ export default function Search() {
               </div>
             </div>
             {error ? (
-              error.status === 400 ? <div className="alert alert-warning">Some filters are invalid. <Link to="/internships">Clear filters</Link></div> : <ErrorState error={error} retry={reload} />
+              error.status === 400 ? <div className="alert alert-warning">Some filters are invalid. <Link to={base}>Clear filters</Link></div> : <ErrorState error={error} retry={reload} />
             ) : loading && !data ? (
               <div className="row g-3">{Array.from({ length: 6 }).map((_, i) => <div className="col-md-6 col-xxl-4" key={i}><div className="skeleton" style={{ height: 230 }} /></div>)}</div>
             ) : data && data.results.length ? (
@@ -116,7 +132,7 @@ export default function Search() {
                 <Pagination page={data.page} pages={data.num_pages} onPage={(p) => { update({ page: p }, false); window.scrollTo(0, 0); }} />
               </>
             ) : (
-              <div className="card"><Empty icon="search" title="No internships match these filters" text="Try removing a filter, widening the distance, or searching a broader keyword." action={<Link className="btn btn-accent" to="/internships">Clear filters</Link>} /></div>
+              <div className="card"><Empty icon="search" title={`No ${noun}s match these filters`} text="Try removing a filter, widening the distance, or searching a broader keyword." action={<Link className="btn btn-accent" to={base}>Clear filters</Link>} /></div>
             )}
           </div>
         </div>

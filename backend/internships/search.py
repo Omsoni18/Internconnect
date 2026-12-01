@@ -32,12 +32,16 @@ DISTANCE_CHOICES = [("", "Any distance"), ("5", "Within 5 km"), ("10", "Within 1
 DEADLINE_CHOICES = [("", "Any deadline"), ("3", "Closing in 3 days"), ("7", "Closing in 7 days"),
                     ("15", "Closing in 15 days"), ("30", "Closing in 30 days")]
 PAID_CHOICES = [("", "Paid & unpaid"), ("paid", "Paid only"), ("unpaid", "Unpaid only")]
+SALARY_CHOICES = [("", "Any salary"), ("200000", "₹2 LPA+"), ("300000", "₹3 LPA+"), ("500000", "₹5 LPA+"),
+                  ("800000", "₹8 LPA+"), ("1200000", "₹12 LPA+"), ("2000000", "₹20 LPA+")]
 STIPEND_CHOICES = [("", "Any stipend"), ("2000", "₹2,000+"), ("5000", "₹5,000+"), ("10000", "₹10,000+"),
                    ("15000", "₹15,000+"), ("25000", "₹25,000+"), ("40000", "₹40,000+")]
 
 
 class InternshipSearchForm(forms.Form):
     q = forms.CharField(required=False, max_length=120, label="Title, skill or keyword")
+    kind = forms.ChoiceField(choices=[("", "Internships & jobs")] + Internship.Kind.choices, required=False)
+    salary_min = forms.TypedChoiceField(choices=SALARY_CHOICES, required=False, coerce=int, empty_value=None)
     category = forms.ModelChoiceField(
         queryset=Category.objects.filter(is_active=True), required=False, to_field_name="slug",
         empty_label="All academic fields", label="Academic field",
@@ -115,7 +119,7 @@ def _haversine(lat, lng):
 def search_internships(params, base_qs=None):
     """Apply cleaned search params (dict) to the live internship queryset."""
     qs = (base_qs if base_qs is not None else Internship.objects.live()).select_related(
-        "company", "category", "city"
+        "company", "category", "city", "branch"
     ).prefetch_related("skills")
     p = params
     q = (p.get("q") or "").strip()
@@ -128,6 +132,10 @@ def search_internships(params, base_qs=None):
             cond |= Q(search_vector=tsq)
             qs = qs.annotate(rank=SearchRank(F("search_vector"), tsq))
         qs = qs.filter(cond)
+    if p.get("kind"):
+        qs = qs.filter(kind=p["kind"])
+    if p.get("salary_min"):
+        qs = qs.filter(kind=Internship.Kind.JOB, salary_max__gte=p["salary_min"])
     if p.get("category"):
         qs = qs.filter(category=p["category"])
     if p.get("company"):
@@ -178,7 +186,7 @@ def search_internships(params, base_qs=None):
     if sort == "relevance" and q:
         qs = qs.order_by(F("rank").desc(nulls_last=True), "-published_at")
     elif sort == "stipend":
-        qs = qs.order_by("-is_paid", "-stipend_max", "-published_at")
+        qs = qs.order_by("-salary_max", "-is_paid", "-stipend_max", "-published_at")
     elif sort == "distance" and near is not None:
         qs = qs.order_by(F("distance_km").asc(nulls_last=True), "-published_at")
     elif sort == "deadline":
@@ -190,7 +198,7 @@ def search_internships(params, base_qs=None):
 
 def recommended_for(student, limit=6):
     """Simple preference-based recommendations for the student dashboard."""
-    qs = Internship.objects.live().select_related("company", "category", "city")
+    qs = Internship.objects.live().select_related("company", "category", "city", "branch")
     cats = list(student.preferred_categories.values_list("pk", flat=True))
     skills = list(student.skills.values_list("pk", flat=True))
     cond = Q()

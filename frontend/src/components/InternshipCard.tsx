@@ -68,16 +68,18 @@ export default function InternshipCard({ i }: { i: T }) {
         </div>
         <div className="meta mb-3">
           <span><i className="bi bi-geo-alt" />{i.location}{i.distance_km != null && i.city ? ` · ${Math.round(i.distance_km)} km` : ""}</span>
-          <span><i className="bi bi-clock" />{i.duration_months} month{i.duration_months > 1 ? "s" : ""}</span>
+          {i.kind === "job" ? <span><i className="bi bi-briefcase" />{i.type_label}</span>
+            : i.duration_months ? <span><i className="bi bi-clock" />{i.duration_months} month{i.duration_months > 1 ? "s" : ""}</span> : null}
           {i.work_mode !== "remote" && <span><i className="bi bi-laptop" />{MODE[i.work_mode]}</span>}
         </div>
         <div className="d-flex flex-wrap gap-1 mb-3">
+          {i.kind === "job" && <span className="chip chip-orange">Job</span>}
           <span className="chip chip-blue">{i.category.name}</span>
-          {i.internship_type === "part_time" && <span className="chip">Part-time</span>}
+          {i.kind !== "job" && i.internship_type === "part_time" && <span className="chip">Part-time</span>}
           {i.experience === "fresher" && <span className="chip chip-green">Freshers welcome</span>}
         </div>
         <div className="mt-auto d-flex justify-content-between align-items-center pt-2 border-top">
-          <span className="stipend">{i.is_paid ? i.stipend : <span className="text-muted fw-semibold">Unpaid</span>}</span>
+          <span className="stipend">{i.is_paid ? i.stipend : <span className="text-muted fw-semibold">Unpaid</span>}{i.kind !== "job" && i.is_paid && <small className="text-muted fw-normal"></small>}</span>
           <span className={`small ${i.days_left <= 3 ? "text-danger fw-semibold" : "text-muted"}`}>{daysLeftLabel(i.days_left)}</span>
         </div>
       </div>

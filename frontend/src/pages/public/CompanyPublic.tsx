@@ -19,9 +19,14 @@ export default function CompanyPublic() {
   const toast = useToast();
   const { data: c, error, loading, reload } = useApi<any>(`/companies/${slug}/`);
   const [rv, setRv] = useState({ rating: "5", title: "", body: "" });
+  const [tabState, setTab] = useState<"internship" | "job" | null>(null);
   useDocumentTitle(c?.name || "Company");
   if (loading && !c) return <Loading />;
   if (error || !c) return <div className="container py-5"><ErrorState error={error} /></div>;
+  const interns = c.listings.filter((i: any) => i.kind !== "job");
+  const jobs = c.listings.filter((i: any) => i.kind === "job");
+  const tab = tabState || (interns.length || !jobs.length ? "internship" : "job");
+  const shown = tab === "job" ? jobs : interns;
 
   return (
     <>
@@ -44,11 +49,14 @@ export default function CompanyPublic() {
               <h2 className="section-title">About</h2>
               <p className="text-pre-line">{c.description || "This company hasn't added a description yet."}</p>
             </div></div>
-            <h2 className="h4 mb-3">Open internships ({c.listings.length})</h2>
-            {c.listings.length ? (
-              <div className="row g-3 mb-4">{c.listings.map((i: any) => <div className="col-md-6" key={i.id}><InternshipCard i={i} /></div>)}</div>
+            <div className="kind-switch mb-3" role="tablist">
+              <button type="button" role="tab" aria-selected={tab === "internship"} className={tab === "internship" ? "active" : ""} onClick={() => setTab("internship")}><i className="bi bi-mortarboard me-1" />Internships ({interns.length})</button>
+              <button type="button" role="tab" aria-selected={tab === "job"} className={tab === "job" ? "active" : ""} onClick={() => setTab("job")}><i className="bi bi-briefcase me-1" />Jobs ({jobs.length})</button>
+            </div>
+            {shown.length ? (
+              <div className="row g-3 mb-4">{shown.map((i: any) => <div className="col-md-6" key={i.id}><InternshipCard i={i} /></div>)}</div>
             ) : (
-              <div className="card mb-4"><Empty icon="briefcase" title="No open internships right now" /></div>
+              <div className="card mb-4"><Empty icon="briefcase" title={tab === "job" ? "No open jobs right now" : "No open internships right now"} /></div>
             )}
             <div className="card">
               <div className="card-header d-flex justify-content-between">Student reviews {c.average_rating != null && <span><Stars value={c.average_rating} /> <span className="small text-muted">{c.average_rating.toFixed(1)}</span></span>}</div>
@@ -104,6 +112,18 @@ export default function CompanyPublic() {
                     {c.is_verified && <Link className="btn btn-outline-primary btn-sm flex-grow-1" to={`/map?company=${c.slug}`}><i className="bi bi-map me-1" />Nearby companies</Link>}
                   </div>
                 </div>
+              </div>
+            )}
+            {c.branches?.length > 0 && (
+              <div className="card mb-3">
+                <div className="card-header">Other offices</div>
+                {c.branches.map((b: any) => (
+                  <div className="list-row" key={b.id}>
+                    <i className="bi bi-building text-muted" />
+                    <div className="flex-grow-1 min-w-0 small"><div className="fw-semibold">{b.name}</div><div className="text-muted text-truncate">{b.address}, {b.city_name}</div></div>
+                    <a className="btn btn-ghost btn-sm" href={directionsUrl({ name: `${c.name} ${b.name}`, location: b.location })} target="_blank" rel="noopener noreferrer" aria-label={`Directions to ${b.name}`}><i className="bi bi-sign-turn-right" /></a>
+                  </div>
+                ))}
               </div>
             )}
             {user && !c.is_owner && <div className="card"><div className="card-body"><ReportBox endpoint={`/companies/${slug}/report/`} what="company" /></div></div>}

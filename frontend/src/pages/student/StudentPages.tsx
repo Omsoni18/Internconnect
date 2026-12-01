@@ -157,7 +157,7 @@ export function Saved() {
   if (!data) return <Loading />;
   return (
     <>
-      <h1 className="h3 mb-4">Saved internships</h1>
+      <h1 className="h3 mb-4">Saved internships &amp; jobs</h1>
       {data.results.length ? (
         <>
           <div className="card">
@@ -205,7 +205,7 @@ export function Apply() {
   return (
     <div className="container py-4 py-lg-5">
       <div className="mw-760 mx-auto">
-        <Link className="small" to={internshipPath(i)}><i className="bi bi-arrow-left" /> Back to internship</Link>
+        <Link className="small" to={internshipPath(i)}><i className="bi bi-arrow-left" /> Back to listing</Link>
         <div className="card mt-3"><div className="card-body p-4">
           <div className="d-flex gap-3 align-items-center mb-4">
             <LogoBox src={i.company.logo} name={i.company.name} />
@@ -235,7 +235,7 @@ export function Apply() {
               {f.errors.resume && <div className="invalid-feedback d-block">{f.errors.resume}</div>}
               <div className="form-text"><Link to={`/student/resumes?next=${encodeURIComponent(`/internships/${id}/apply`)}`}>Upload a different resume</Link></div>
             </fieldset>
-            <TextArea label="Cover letter" value={f.values.cover_letter} onChange={(v) => f.set("cover_letter", v)} rows={6} maxLength={3000} placeholder="Why are you a good fit for this internship?" error={f.errors.cover_letter} />
+            <TextArea label="Cover letter" value={f.values.cover_letter} onChange={(v) => f.set("cover_letter", v)} rows={6} maxLength={3000} placeholder="Why are you a good fit for this role?" error={f.errors.cover_letter} />
             <TextField label="When can you join?" value={f.values.availability} onChange={(v) => f.set("availability", v)} maxLength={200} placeholder="e.g. Immediately / From 1 June" />
             <CheckField label="I confirm the information in my profile and resume is accurate." checked={f.values.confirm} onChange={(v) => f.set("confirm", v)} error={f.errors.confirm} />
             <SubmitButton busy={f.busy} className="btn btn-accent btn-lg w-100">Submit application</SubmitButton>

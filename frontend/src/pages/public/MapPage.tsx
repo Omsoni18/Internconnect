@@ -12,9 +12,6 @@ import {
 } from "../../lib/maps";
 import { useMeta } from "../../lib/meta";
 
-const inr = (n: number) => `₹${n.toLocaleString("en-IN")}`;
-const stipend = (i: MapCompany["internships"][number]) =>
-  !i.stipend_max ? "Unpaid" : i.stipend_min && i.stipend_min !== i.stipend_max ? `${inr(i.stipend_min)} – ${inr(i.stipend_max)}` : inr(i.stipend_max);
 const WORK_MODE: Record<string, string> = { onsite: "On-site", remote: "Remote", hybrid: "Hybrid" };
 const TRAVEL = [
   { mode: "car", icon: "car-front", label: "Drive" },
@@ -86,7 +83,10 @@ function CompanyRow({ c, me, onClick }: { c: MapCompany; me: LatLng | null; onCl
         </span>
         <Rating c={c} />
       </span>
-      <span className={`map-row-count ${c.open_count ? "" : "zero"}`}><b>{c.open_count}</b><small>open</small></span>
+      <span className="d-flex flex-column gap-1 align-items-end">
+        <span className={`map-row-count ${c.internships_count ? "" : "zero"}`} title="Open internships"><b>{c.internships_count}</b><small>intern</small></span>
+        {c.jobs_count > 0 && <span className="map-row-count job" title="Open jobs"><b>{c.jobs_count}</b><small>jobs</small></span>}
+      </span>
     </button>
   );
 }
@@ -120,6 +120,9 @@ function ActionBar({ target, onRoute }: { target: Target; onRoute: () => void })
 }
 
 function CompanyPanel({ c, me, onClose, onRoute }: { c: MapCompany; me: LatLng | null; onClose: () => void; onRoute: () => void }) {
+  const [tab, setTab] = useState<"internship" | "job">(c.internships_count || !c.jobs_count ? "internship" : "job");
+  const rows = c.internships.filter((i) => i.kind === tab);
+  const total = tab === "job" ? c.jobs_count : c.internships_count;
   return (
     <div className="map-detail">
       <div className="d-flex gap-3 align-items-start">
@@ -137,17 +140,25 @@ function CompanyPanel({ c, me, onClose, onRoute }: { c: MapCompany; me: LatLng |
         <div><i className="bi bi-geo-alt me-2 text-muted" />{c.address || c.city_name}{!c.location.precise && <span className="text-muted"> (approximate – city centre)</span>}</div>
         {me && <div><i className="bi bi-signpost-split me-2 text-muted" />{fmtKm(distanceKm(me, c.location))} from you</div>}
       </div>
-      <h3 className="h6 mt-4 mb-2">Open internships ({c.open_count})</h3>
-      {c.internships.length ? (
+      {c.branches.length > 0 && (
+        <div className="small mt-2"><i className="bi bi-buildings me-2 text-muted" />{c.branches.length + 1} offices: {c.branches.map((b) => b.name).join(", ")}</div>
+      )}
+      <div className="kind-switch mt-4 mb-2 w-100" role="tablist">
+        <button type="button" role="tab" className={`flex-fill ${tab === "internship" ? "active" : ""}`} aria-selected={tab === "internship"} onClick={() => setTab("internship")}>Internships ({c.internships_count})</button>
+        <button type="button" role="tab" className={`flex-fill ${tab === "job" ? "active" : ""}`} aria-selected={tab === "job"} onClick={() => setTab("job")}>Jobs ({c.jobs_count})</button>
+      </div>
+      {rows.length ? (
         <div className="d-grid gap-2">
-          {c.internships.map((i) => (
+          {rows.map((i) => (
             <Link key={i.id} to={`/internships/${i.id}/${i.slug}`} className="map-intern">
               <span className="fw-semibold d-block">{i.title}</span>
-              <span className="small text-muted">{i.category} · {WORK_MODE[i.work_mode] || i.work_mode} · <span className="stipend">{stipend(i)}</span></span>
+              <span className="small text-muted d-block">{i.category} · {WORK_MODE[i.work_mode] || i.work_mode} · {i.type_label}{i.branch_name && <> · {i.branch_name}</>}</span>
+              <span className="stipend small">{i.pay}</span>
             </Link>
           ))}
+          {total > rows.length && <Link className="small fw-semibold" to={`/companies/${c.slug}`}>See all {total} <i className="bi bi-arrow-right" /></Link>}
         </div>
-      ) : <p className="small text-muted">No open internships right now.</p>}
+      ) : <p className="small text-muted">{tab === "job" ? "No open jobs right now." : "No open internships right now."}</p>}
       <Link className="btn btn-outline-primary w-100 mt-3" to={`/companies/${c.slug}`}>
         <i className="bi bi-building me-1" />Full profile, all internships &amp; reviews
       </Link>
@@ -320,7 +331,7 @@ export default function MapPage() {
   const { meta } = useMeta();
   const toast = useToast();
   const [query, update] = useQueryState();
-  const params = { q: query.q || "", category: query.category || "", hiring: query.hiring || "" };
+  const params = { q: query.q || "", category: query.category || "", hiring: query.hiring || "", kind: query.kind || "" };
   const { data, error, loading, reload } = useApi<{ count: number; results: MapCompany[] }>("/companies/map/", params);
   const [q, setQ] = useState(params.q);
   const [focus, setFocus] = useState(false);
@@ -352,12 +363,12 @@ export default function MapPage() {
   const placeSeq = useRef(0);
   const loadPlaces = useCallback(async (bbox: [number, number, number, number] | null, z: number) => {
     const id = ++placeSeq.current;
-    if (!bbox || z < PLACES_MIN_ZOOM || params.hiring) { setPlaces([]); return; }
+    if (!bbox || z < PLACES_MIN_ZOOM || params.hiring || params.kind) { setPlaces([]); return; }
     try {
       const r = await api<{ results: MapPlace[] }>("/places/map/", { params: { bbox: bbox.map((n) => n.toFixed(4)).join(","), q: params.q, category: params.category } });
       if (id === placeSeq.current) setPlaces(r.results);
     } catch { if (id === placeSeq.current) setPlaces([]); }
-  }, [params.q, params.category, params.hiring]);
+  }, [params.q, params.category, params.hiring, params.kind]);
   useEffect(() => { loadPlaces(viewport.current, zoom); }, [loadPlaces]); // eslint-disable-line react-hooks/exhaustive-deps
   const vpTimer = useRef<number | undefined>(undefined);
   const onViewport = useCallback((bbox: [number, number, number, number], z: number) => {
@@ -453,6 +464,11 @@ export default function MapPage() {
               <option value="">All fields</option>
               {meta?.categories.map((c) => <option key={c.slug} value={c.slug}>{c.name}</option>)}
             </select>
+            <select className="form-select form-select-sm w-auto" value={params.kind} onChange={(e) => update({ kind: e.target.value })} aria-label="Opportunity type">
+              <option value="">Internships &amp; jobs</option>
+              <option value="internship">Internships</option>
+              <option value="job">Jobs</option>
+            </select>
             <button type="button" className={`btn btn-sm ${params.hiring ? "btn-primary" : "btn-outline-primary"}`} aria-pressed={!!params.hiring} onClick={() => update({ hiring: params.hiring ? "" : "1" })}>
               <i className="bi bi-briefcase me-1" />Hiring now
             </button>
@@ -490,7 +506,7 @@ export default function MapPage() {
         <ExploreMap
           companies={companies} places={allPlaces} selection={selection} me={me} route={route} styleKey={styleKey} tilt={tilt}
           onSelect={(s) => select(s)} onViewport={onViewport}
-          fitKey={`${params.q}|${params.category}|${params.hiring}|${!!data}|${me ? "me" : ""}`}
+          fitKey={`${params.q}|${params.category}|${params.hiring}|${params.kind}|${!!data}|${me ? "me" : ""}`}
         />
         <MapControls styleKey={styleKey} setStyleKey={setStyleKey} tilt={tilt} setTilt={setTilt} />
       </div>

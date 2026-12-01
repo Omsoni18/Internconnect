@@ -21,6 +21,8 @@ export default function InternshipDetail() {
   if (error || !i) return <div className="container py-5"><ErrorState error={error} retry={reload} /></div>;
   if (slug !== i.slug) return <Navigate to={internshipPath(i)} replace />;
   const ch = meta?.choices || {};
+  const isJob = i.kind === "job";
+  const listBase = isJob ? "/jobs" : "/internships";
 
   return (
     <>
@@ -28,13 +30,14 @@ export default function InternshipDetail() {
         <div className="container">
           <nav aria-label="breadcrumb">
             <ol className="breadcrumb small mb-3">
-              <li className="breadcrumb-item"><Link className="link-light" to="/internships">Internships</Link></li>
-              <li className="breadcrumb-item"><Link className="link-light" to={`/internships?category=${i.category.slug}`}>{i.category.name}</Link></li>
+              <li className="breadcrumb-item"><Link className="link-light" to={listBase}>{isJob ? "Jobs" : "Internships"}</Link></li>
+              <li className="breadcrumb-item"><Link className="link-light" to={`${listBase}?category=${i.category.slug}`}>{i.category.name}</Link></li>
             </ol>
           </nav>
           <div className="d-flex gap-3 align-items-center">
             <LogoBox src={i.company.logo} name={i.company.name} size="lg" />
             <div>
+              {isJob && <span className="chip chip-orange mb-1">Job vacancy</span>}
               <h1 className="h2 mb-1">{i.title}</h1>
               <Link className="link-light fw-semibold" to={`/companies/${i.company.slug}`}>{i.company.name}</Link>
               {i.company.is_verified && <> <i className="bi bi-patch-check-fill text-warning" title="Verified company" /></>}
@@ -50,8 +53,10 @@ export default function InternshipDetail() {
           <div className="col-lg-8">
             <div className="card mb-4"><div className="card-body">
               <div className="row g-3 text-center text-sm-start">
-                <div className="col-6 col-sm-3"><div className="small text-muted">Stipend</div><div className="stipend">{i.stipend}</div></div>
-                <div className="col-6 col-sm-3"><div className="small text-muted">Duration</div><div className="fw-semibold">{i.duration_months} month{i.duration_months > 1 ? "s" : ""}</div></div>
+                <div className="col-6 col-sm-3"><div className="small text-muted">{isJob ? "Salary (CTC)" : "Stipend"}</div><div className="stipend">{i.stipend}</div></div>
+                {isJob
+                  ? <div className="col-6 col-sm-3"><div className="small text-muted">Employment</div><div className="fw-semibold">{i.type_label}</div></div>
+                  : <div className="col-6 col-sm-3"><div className="small text-muted">Duration</div><div className="fw-semibold">{i.duration_months} month{(i.duration_months || 0) > 1 ? "s" : ""}</div></div>}
                 <div className="col-6 col-sm-3"><div className="small text-muted">Location</div><div className="fw-semibold">{i.location}</div></div>
                 <div className="col-6 col-sm-3"><div className="small text-muted">Apply by</div><div className="fw-semibold">{fmtDate(i.deadline)}</div></div>
               </div>
@@ -65,11 +70,11 @@ export default function InternshipDetail() {
               </div>
             </div></div>
             <div className="card mb-4"><div className="card-body prose">
-              <h2 className="section-title">About the internship</h2>
+              <h2 className="section-title">About the {isJob ? "job" : "internship"}</h2>
               {i.description.split(/\n{2,}/).map((p, k) => <p key={k} className="text-pre-line">{p}</p>)}
               {i.responsibilities && <><h2 className="section-title mt-4">Responsibilities</h2><ul>{lines(i.responsibilities).map((l, k) => <li key={k}>{l}</li>)}</ul></>}
               {i.requirements && <><h2 className="section-title mt-4">Who can apply</h2><ul>{lines(i.requirements).map((l, k) => <li key={k}>{l}</li>)}</ul></>}
-              {i.skills.length > 0 && <><h2 className="section-title mt-4">Skills required</h2><div className="d-flex flex-wrap gap-2">{i.skills.map((s) => <Link key={s} className="chip chip-blue text-decoration-none" to={`/internships?skills=${encodeURIComponent(s)}`}>{s}</Link>)}</div></>}
+              {i.skills.length > 0 && <><h2 className="section-title mt-4">Skills required</h2><div className="d-flex flex-wrap gap-2">{i.skills.map((s) => <Link key={s} className="chip chip-blue text-decoration-none" to={`/${isJob ? "jobs" : "internships"}?skills=${encodeURIComponent(s)}`}>{s}</Link>)}</div></>}
               {i.perks_list.length > 0 && <><h2 className="section-title mt-4">Perks</h2><div className="d-flex flex-wrap gap-2">{i.perks_list.map((p) => <span key={p} className="chip chip-green"><i className="bi bi-check2" />{p}</span>)}</div></>}
               {i.address && <><h2 className="section-title mt-4">Address</h2><p>{i.address}</p></>}
             </div></div>

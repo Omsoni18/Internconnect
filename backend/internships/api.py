@@ -49,6 +49,8 @@ def meta(request):
         "choices": {
             "work_mode": _choices(Internship.WorkMode),
             "internship_type": _choices(Internship.Type),
+            "kind": _choices(Internship.Kind),
+            "salary_min": _pairs(S.SALARY_CHOICES[1:]),
             "qualification": _choices(Internship.Qualification),
             "experience": _choices(Internship.Experience),
             "application_status": _choices(Application.Status),
@@ -88,7 +90,7 @@ def home(request):
         },
         "categories": [dict(CategorySerializer(c).data, live_count=c.live_count) for c in cats],
         "latest": InternshipCardSerializer(
-            live.select_related("company", "category", "city").order_by("-published_at")[:6], many=True).data,
+            live.select_related("company", "category", "city", "branch").order_by("-published_at")[:6], many=True).data,
         "top_cities": [{"id": c["city__id"], "name": c["city__name"], "count": c["n"]} for c in top_cities],
     })
 
@@ -113,7 +115,7 @@ class InternshipViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewse
     serializer_class = InternshipCardSerializer
 
     def get_queryset(self):
-        return Internship.objects.select_related("company", "category", "city")
+        return Internship.objects.select_related("company", "category", "city", "branch")
 
     def list(self, request, *args, **kwargs):
         student = _student(request)
@@ -156,7 +158,7 @@ class InternshipViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewse
             if app else None,
             "similar": InternshipCardSerializer(
                 Internship.objects.live().filter(category=obj.category).exclude(pk=obj.pk)
-                .select_related("company", "category", "city")[:4], many=True).data,
+                .select_related("company", "category", "city", "branch")[:4], many=True).data,
         })
         return Response(data)
 
@@ -196,13 +198,16 @@ class ManageInternshipViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         qs = (Internship.objects.filter(company=self.request.user.company_profile)
-              .select_related("company", "category", "city").prefetch_related("skills")
+              .select_related("company", "category", "city", "branch").prefetch_related("skills")
               .annotate(n_apps=Count("applications", distinct=True),
                         n_new=Count("applications", filter=Q(applications__status="applied"), distinct=True))
               .order_by("-created_at"))
         st = self.request.query_params.get("status")
         if st in Internship.Status.values:
             qs = qs.filter(status=st)
+        kind = self.request.query_params.get("kind")
+        if kind in Internship.Kind.values:
+            qs = qs.filter(kind=kind)
         return qs
 
     def get_serializer_class(self):
@@ -212,9 +217,9 @@ class ManageInternshipViewSet(viewsets.ModelViewSet):
         return Response(ManageInternshipSerializer(self.get_queryset().get(pk=obj.pk)).data, status=status)
 
     def create(self, request, *args, **kwargs):
-        ser = InternshipWriteSerializer(data=request.data)
-        ser.is_valid(raise_exception=True)
         company = request.user.company_profile
+        ser = InternshipWriteSerializer(data=request.data, context={"company": company})
+        ser.is_valid(raise_exception=True)
         publish = bool(request.data.get("publish")) and company.can_publish
         obj = ser.save(company=company, status=Internship.Status.PUBLISHED if publish else Internship.Status.DRAFT)
         audit(request, "internship.created", obj, status=obj.status)
@@ -224,7 +229,7 @@ class ManageInternshipViewSet(viewsets.ModelViewSet):
         obj = self.get_object()
         if obj.moderation == Internship.Moderation.REMOVED:
             raise PermissionDenied("This listing was removed by an admin and can't be edited.")
-        ser = InternshipWriteSerializer(obj, data=request.data, partial=True)
+        ser = InternshipWriteSerializer(obj, data=request.data, partial=True, context={"company": obj.company})
         ser.is_valid(raise_exception=True)
         obj = ser.save()
         audit(request, "internship.updated", obj)
@@ -268,7 +273,7 @@ class ManageInternshipViewSet(viewsets.ModelViewSet):
         obj.save(update_fields=["status", "closed_at", "updated_at"])
         for app in obj.applications.filter(status__in=["applied", "in_review"]).select_related("student__user"):
             notify(app.student.user, f"{obj.title} is now closed",
-                   f"{obj.company.name} has closed applications for this internship.",
+                   f"{obj.company.name} has closed applications for this {obj.get_kind_display().lower()}.",
                    link=f"/applications/{app.pk}", kind=Notification.Kind.LISTING)
         audit(request, "internship.close", obj)
         return self._out(obj)

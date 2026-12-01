@@ -33,10 +33,12 @@ export function CompanyDashboard() {
         <div className="d-flex gap-2 flex-wrap">
           {!c.is_verified && d.verification_status !== "pending" && <Link className="btn btn-outline-light" to="/company/verification">Get verified</Link>}
           <Link className="btn btn-accent" to="/company/internships/new"><i className="bi bi-plus-lg me-1" />Post internship</Link>
+          <Link className="btn btn-light" to="/company/jobs/new"><i className="bi bi-briefcase me-1" />Post a job</Link>
         </div>
       </div></div>
       <div className="row g-3 mb-4">
-        <div className="col-6 col-xl-3"><StatCard to="/company/internships?status=published" icon="broadcast" num={d.stats.live} label="Live listings" /></div>
+        <div className="col-6 col-xl-3"><StatCard to="/company/internships?status=published" icon="mortarboard" num={d.stats.live_internships} label="Live internships" /></div>
+        <div className="col-6 col-xl-3"><StatCard to="/company/jobs?status=published" icon="briefcase" num={d.stats.live_jobs} label="Live jobs" /></div>
         <div className="col-6 col-xl-3"><StatCard to="/company/applications?status=applied" icon="inbox" tone="orange" num={d.stats.new} label="New applicants" /></div>
         <div className="col-6 col-xl-3"><StatCard to="/company/applications?status=shortlisted" icon="star" num={d.stats.shortlisted} label="Shortlisted" /></div>
         <div className="col-6 col-xl-3"><StatCard to="/company/applications?status=selected" icon="person-check" tone="green" num={d.stats.selected} label="Selected" /></div>
@@ -65,7 +67,7 @@ export function CompanyDashboard() {
           <div className="card">
             <div className="card-header">Live listings</div>
             {d.top_listings.length ? d.top_listings.map((i: any) => (
-              <div className="list-row" key={i.id}><div className="flex-grow-1 min-w-0"><Link className="fw-semibold text-truncate d-block" to={internshipPath(i)}>{i.title}</Link><div className="small text-muted">{i.views_count} views · {daysLeftLabel(i.days_left)}</div></div><Link className="chip chip-blue text-decoration-none" to={`/company/applications?internship=${i.id}`}>{i.n_apps} applicant{i.n_apps === 1 ? "" : "s"}</Link></div>
+              <div className="list-row" key={i.id}><div className="flex-grow-1 min-w-0"><Link className="fw-semibold text-truncate d-block" to={internshipPath(i)}>{i.title}</Link><div className="small text-muted">{i.views_count} views · {daysLeftLabel(i.days_left)}</div></div>{i.kind === "job" && <span className="chip chip-orange me-1">Job</span>}<Link className="chip chip-blue text-decoration-none" to={`/company/applications?internship=${i.id}`}>{i.n_apps} applicant{i.n_apps === 1 ? "" : "s"}</Link></div>
             )) : <div className="card-body small text-muted">No live listings. <Link to="/company/internships/new">Create one</Link>.</div>}
           </div>
         </div>
@@ -165,7 +167,81 @@ export function CompanyProfile() {
           <SubmitButton busy={f.busy} className="btn btn-primary">Save profile</SubmitButton>
         </div>
       </form>
+      <BranchManager />
     </>
+  );
+}
+
+// ------------------------------------------------------------------ offices / branches
+
+const EMPTY_BRANCH = { name: "", city: "", address: "", latitude: null as string | null, longitude: null as string | null };
+
+function BranchManager() {
+  const { meta } = useMeta();
+  const toast = useToast();
+  const { data, reload } = useApi<{ results: any[] }>("/company/branches/");
+  const [editing, setEditing] = useState<string | "new" | null>(null);
+  const f = useForm<typeof EMPTY_BRANCH>(EMPTY_BRANCH);
+  if (!meta) return null;
+  const v = f.values;
+  const pin = v.latitude ? { lat: Number(v.latitude), lng: Number(v.longitude) } : null;
+  const cityRow = meta.cities.find((c) => String(c.id) === String(v.city));
+  const center = cityRow?.latitude != null ? { lat: Number(cityRow.latitude), lng: Number(cityRow.longitude) } : null;
+  const setPin = (p: { lat: number; lng: number }) => f.setValues((x) => ({ ...x, latitude: p.lat.toFixed(6), longitude: p.lng.toFixed(6) }));
+  const open = (b?: any) => {
+    f.setErrors({});
+    f.setValues(b ? { name: b.name, city: String(b.city), address: b.address, latitude: String(b.location.lat), longitude: String(b.location.lng) } : EMPTY_BRANCH);
+    setEditing(b ? b.id : "new");
+  };
+  return (
+    <div className="card mt-4" id="offices">
+      <div className="card-header d-flex justify-content-between align-items-center">
+        <span>Other offices &amp; branches</span>
+        {editing === null && <button type="button" className="btn btn-outline-primary btn-sm" onClick={() => open()}><i className="bi bi-plus-lg me-1" />Add office</button>}
+      </div>
+      <div className="card-body pb-0"><p className="small text-muted">Add every office where interns or employees work. Each appears on the Explore map, and you can link internships and jobs to the right office so students get directions to it.</p></div>
+      {data?.results.map((b) => (
+        <div className="list-row" key={b.id}>
+          <i className="bi bi-building fs-5 text-muted" />
+          <div className="flex-grow-1 min-w-0"><div className="fw-semibold">{b.name}</div><div className="small text-muted text-truncate">{b.address} · {b.city_name}</div></div>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => open(b)} aria-label={`Edit ${b.name}`}><i className="bi bi-pencil" /></button>
+          <button type="button" className="btn btn-ghost btn-sm text-danger" aria-label={`Delete ${b.name}`} onClick={async () => {
+            if (!window.confirm(`Delete ${b.name}? Listings at this office keep their city.`)) return;
+            try { await api(`/company/branches/${b.id}/`, { method: "DELETE" }); toast("Office removed."); reload(); } catch (e: any) { toast(e.message, "danger"); }
+          }}><i className="bi bi-trash" /></button>
+        </div>
+      ))}
+      {data && !data.results.length && editing === null && <div className="card-body small text-muted pt-0">No other offices yet.</div>}
+      {editing !== null && (
+        <form className="card-body border-top" noValidate onSubmit={async (e) => {
+          e.preventDefault();
+          const body = { ...v, city: v.city ? Number(v.city) : null };
+          try {
+            await f.submit(() => editing === "new" ? api("/company/branches/", { body }) : api(`/company/branches/${editing}/`, { method: "PATCH", body }));
+            toast(editing === "new" ? "Office added." : "Office updated.");
+            setEditing(null);
+            reload();
+          } catch { /* inline errors */ }
+        }}>
+          <FormError text={f.formError} />
+          <div className="row gx-3">
+            <div className="col-md-6"><TextField label="Office name" value={v.name} onChange={(x) => f.set("name", x)} error={f.errors.name} placeholder="e.g. Whitefield office" maxLength={100} required /></div>
+            <div className="col-md-6"><SelectField label="City" value={v.city} onChange={(x) => f.set("city", x)} empty="Choose…" error={f.errors.city} options={meta.cities.map((c) => ({ value: String(c.id), label: `${c.name}, ${c.state}` }))} required /></div>
+            <div className="col-12"><TextField label="Address" value={v.address} onChange={(x) => f.set("address", x)} error={f.errors.address} maxLength={255} required /></div>
+          </div>
+          <div className="d-flex justify-content-between align-items-end mb-2 flex-wrap gap-2">
+            <div className="form-label mb-0">Office pin <span className="form-text">click the map, then drag the pin to the entrance</span></div>
+            <button type="button" className="btn btn-outline-primary btn-sm" onClick={async () => { try { setPin(await locateMe()); } catch (err: any) { toast(err.message, "danger"); } }}><i className="bi bi-crosshair me-1" />Use my location</button>
+          </div>
+          <PinPicker key={editing} value={pin} center={center} onChange={setPin} />
+          {f.errors.latitude && <div className="invalid-feedback d-block">{f.errors.latitude}</div>}
+          <div className="d-flex gap-2 mt-3">
+            <SubmitButton busy={f.busy} className="btn btn-primary">{editing === "new" ? "Add office" : "Save office"}</SubmitButton>
+            <button type="button" className="btn btn-ghost" onClick={() => setEditing(null)}>Cancel</button>
+          </div>
+        </form>
+      )}
+    </div>
   );
 }
 
@@ -229,12 +305,17 @@ export function Verification() {
 
 // ------------------------------------------------------------------ listings
 
-export function Listings() {
-  useDocumentTitle("My listings");
+export function JobListings() { return <Listings kind="job" />; }
+export function JobForm() { return <ListingForm kind="job" />; }
+
+export function Listings({ kind = "internship" }: { kind?: "internship" | "job" }) {
+  const isJob = kind === "job";
+  const base = isJob ? "/company/jobs" : "/company/internships";
+  useDocumentTitle(isJob ? "My jobs" : "My internships");
   const { user } = useAuth();
   const toast = useToast();
   const [query, update] = useQueryState();
-  const { data, reload } = useApi<Paginated<any>>("/company/internships/", { status: query.status, page: query.page });
+  const { data, reload } = useApi<Paginated<any>>("/company/internships/", { kind, status: query.status, page: query.page });
   const verified = user?.profile?.type === "company" && user.profile.is_verified;
   const act = async (id: string, action: string, confirm?: string) => {
     if (confirm && !window.confirm(confirm)) return;
@@ -248,8 +329,12 @@ export function Listings() {
   return (
     <>
       <div className="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
-        <h1 className="h3 mb-0">Internship listings</h1>
-        <Link className="btn btn-accent" to="/company/internships/new"><i className="bi bi-plus-lg me-1" />New listing</Link>
+        <h1 className="h3 mb-0">{isJob ? "Job vacancies" : "Internship listings"}</h1>
+        <Link className="btn btn-accent" to={`${base}/new`}><i className="bi bi-plus-lg me-1" />{isJob ? "Post a job" : "Post internship"}</Link>
+      </div>
+      <div className="kind-switch mb-3" role="tablist">
+        <Link role="tab" aria-selected={!isJob} className={!isJob ? "active" : ""} to="/company/internships"><i className="bi bi-mortarboard me-1" />Internships</Link>
+        <Link role="tab" aria-selected={isJob} className={isJob ? "active" : ""} to="/company/jobs"><i className="bi bi-briefcase me-1" />Jobs</Link>
       </div>
       {!verified && <div className="alert alert-warning d-flex gap-2 align-items-center"><i className="bi bi-patch-exclamation" /><div className="flex-grow-1">You can create drafts now. Listings go live once your company is verified.</div><Link className="btn btn-sm btn-primary" to="/company/verification">Get verified</Link></div>}
       <PillTabs items={[{ value: "", label: "All" }, { value: "published", label: "Published" }, { value: "draft", label: "Draft" }, { value: "closed", label: "Closed" }]} value={query.status || ""} onChange={(v) => update({ status: v })} />
@@ -259,14 +344,14 @@ export function Listings() {
           <tbody>
             {data?.results.map((i) => (
               <tr key={i.id}>
-                <td><Link className="fw-semibold" to={internshipPath(i)}>{i.title}</Link><div className="small text-muted">{i.category.name} · {i.location}</div></td>
+                <td><Link className="fw-semibold" to={internshipPath(i)}>{i.title}</Link><div className="small text-muted">{i.category.name} · {i.location} · {i.stipend}</div></td>
                 <td>{i.moderation === "removed" ? <span className="badge text-bg-danger">Removed</span> : i.moderation === "flagged" ? <span className="badge text-bg-warning">Under review</span> : i.status === "published" && i.days_left < 0 ? <span className="badge text-bg-secondary">Expired</span> : i.status === "published" ? <span className="badge text-bg-success">Live</span> : <span className="badge text-bg-light text-capitalize">{i.status}</span>}</td>
                 <td><Link to={`/company/applications?internship=${i.id}`}>{i.n_apps}</Link>{i.n_new > 0 && <span className="chip chip-orange ms-1">{i.n_new} new</span>}</td>
                 <td className="small">{fmtDate(i.deadline)}</td>
                 <td className="text-end text-nowrap">
                   {i.moderation !== "removed" ? (
                     <>
-                      <Link className="btn btn-ghost btn-sm" to={`/company/internships/${i.id}/edit`} aria-label="Edit"><i className="bi bi-pencil" /></Link>
+                      <Link className="btn btn-ghost btn-sm" to={`${base}/${i.id}/edit`} aria-label="Edit"><i className="bi bi-pencil" /></Link>
                       {i.status !== "published" ? <button className="btn btn-sm btn-outline-primary" onClick={() => act(i.id, "publish")}>Publish</button>
                         : <button className="btn btn-sm btn-outline-primary" onClick={() => act(i.id, "close", "Close this listing? Candidates will no longer be able to apply.")}>Close</button>}
                       {!i.n_apps && <button className="btn btn-ghost btn-sm text-danger" aria-label="Delete" onClick={() => act(i.id, "delete", "Delete this listing permanently?")}><i className="bi bi-trash" /></button>}
@@ -275,7 +360,7 @@ export function Listings() {
                 </td>
               </tr>
             ))}
-            {data && !data.results.length && <tr><td colSpan={5}><Empty icon="briefcase" title="No listings yet" text="Create your first internship listing in a few minutes." action={<Link className="btn btn-accent" to="/company/internships/new">Create listing</Link>} /></td></tr>}
+            {data && !data.results.length && <tr><td colSpan={5}><Empty icon="briefcase" title={isJob ? "No job vacancies yet" : "No internships yet"} text={isJob ? "Post a full-time, part-time or contract role in a few minutes." : "Create your first internship listing in a few minutes."} action={<Link className="btn btn-accent" to={`${base}/new`}>{isJob ? "Post a job" : "Post internship"}</Link>} /></td></tr>}
           </tbody>
         </table>
       </div>{!data && <Loading />}</div>
@@ -288,9 +373,12 @@ const EMPTY_LISTING = {
   title: "", category: "", description: "", responsibilities: "", requirements: "", perks: "", skills: "",
   work_mode: "onsite", city: "", address: "", internship_type: "full_time", is_paid: true, stipend_min: "", stipend_max: "",
   duration_months: "", openings: 1, qualification: "any", experience: "fresher", start_date: "", deadline: "",
+  salary_min: "", salary_max: "", branch: "",
 };
+const JOB_EXPERIENCE = ["fresher", "1_3", "3_plus"];
+const LPA = 100000;
 
-export function ListingForm() {
+export function ListingForm({ kind: kindProp = "internship" }: { kind?: "internship" | "job" }) {
   const { id } = useParams();
   const { meta } = useMeta();
   const { user } = useAuth();
@@ -298,10 +386,14 @@ export function ListingForm() {
   const toast = useToast();
   const existing = useApi<any>(id ? `/company/internships/${id}/` : null);
   const f = useForm<Record<string, any>>(EMPTY_LISTING);
-  useDocumentTitle(id ? "Edit listing" : "New listing");
+  const { data: branchData } = useApi<{ results: any[] }>("/company/branches/");
+  const kind: "internship" | "job" = existing.data?.kind || kindProp;
+  const isJob = kind === "job";
+  const base = isJob ? "/company/jobs" : "/company/internships";
+  useDocumentTitle(id ? "Edit listing" : isJob ? "Post a job" : "Post internship");
   useEffect(() => {
     const d = existing.data;
-    if (d) f.setValues({ ...EMPTY_LISTING, ...d, category: String(d.category_id), city: d.city_id ? String(d.city_id) : "", skills: d.skills.join(", "), start_date: d.start_date || "", stipend_min: d.stipend_min || "", stipend_max: d.stipend_max || "" });
+    if (d) f.setValues({ ...EMPTY_LISTING, ...d, category: String(d.category_id), city: d.city_id ? String(d.city_id) : "", skills: d.skills.join(", "), start_date: d.start_date || "", stipend_min: d.stipend_min || "", stipend_max: d.stipend_max || "", duration_months: d.duration_months || "", branch: d.branch_id || "", salary_min: d.salary_min ? d.salary_min / LPA : "", salary_max: d.salary_max ? d.salary_max / LPA : "" });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [existing.data]);
   if (!meta || (id && !existing.data)) return existing.error ? <ErrorState error={existing.error} /> : <Loading />;
@@ -311,19 +403,21 @@ export function ListingForm() {
 
   const save = async (publish: boolean) => {
     const body = {
+      kind, branch: v.branch || null,
+      salary_min: isJob ? Math.round(Number(v.salary_min || 0) * LPA) : 0, salary_max: isJob ? Math.round(Number(v.salary_max || 0) * LPA) : 0,
       title: v.title, category: v.category ? Number(v.category) : null, description: v.description, responsibilities: v.responsibilities,
       requirements: v.requirements, perks: v.perks, skills: String(v.skills).split(",").map((s) => s.trim()).filter(Boolean),
       work_mode: v.work_mode, city: v.work_mode === "remote" || !v.city ? null : Number(v.city), address: v.address,
-      internship_type: v.internship_type, is_paid: v.is_paid, stipend_min: v.is_paid ? num(v.stipend_min) : 0, stipend_max: v.is_paid ? num(v.stipend_max) : 0,
-      duration_months: v.duration_months ? Number(v.duration_months) : null, openings: num(v.openings) || 1, qualification: v.qualification,
+      internship_type: v.internship_type, is_paid: isJob ? true : v.is_paid, stipend_min: !isJob && v.is_paid ? num(v.stipend_min) : 0, stipend_max: !isJob && v.is_paid ? num(v.stipend_max) : 0,
+      duration_months: !isJob && v.duration_months ? Number(v.duration_months) : null, openings: num(v.openings) || 1, qualification: v.qualification,
       experience: v.experience, start_date: v.start_date || null, deadline: v.deadline || null,
     };
     try {
       let obj = await f.submit(() => (id ? api(`/company/internships/${id}/`, { method: "PATCH", body }) : api("/company/internships/", { body: { ...body, publish } })));
       if (id && publish && obj.status !== "published") obj = await api(`/company/internships/${id}/publish/`, { method: "POST" });
       if (id && !publish && obj.status === "published") obj = await api(`/company/internships/${id}/unpublish/`, { method: "POST" });
-      toast(obj.status === "published" ? "Your internship is live." : publish && !canPublish ? "Saved as draft. It goes live once your company is verified." : "Draft saved.");
-      nav("/company/internships");
+      toast(obj.status === "published" ? `Your ${isJob ? "job" : "internship"} is live.` : publish && !canPublish ? "Saved as draft. It goes live once your company is verified." : "Draft saved.");
+      nav(base);
     } catch (e) {
       if (e instanceof ApiError && e.status === 403) f.setFormError(e.message);
     }
@@ -331,11 +425,11 @@ export function ListingForm() {
 
   return (
     <>
-      <nav aria-label="breadcrumb"><ol className="breadcrumb small"><li className="breadcrumb-item"><Link to="/company/internships">Listings</Link></li><li className="breadcrumb-item active">{id ? "Edit" : "New"}</li></ol></nav>
-      <h1 className="h3 mb-4">{id ? `Edit “${existing.data.title}”` : "Post a new internship"}</h1>
+      <nav aria-label="breadcrumb"><ol className="breadcrumb small"><li className="breadcrumb-item"><Link to={base}>{isJob ? "Jobs" : "Internships"}</Link></li><li className="breadcrumb-item active">{id ? "Edit" : "New"}</li></ol></nav>
+      <h1 className="h3 mb-4">{id ? `Edit “${existing.data.title}”` : isJob ? "Post a job vacancy" : "Post a new internship"}</h1>
       <form noValidate onSubmit={(e) => { e.preventDefault(); save(true); }}>
         <FormError text={f.formError} />
-        {Object.keys(f.errors).length > 0 && <div className="alert alert-danger">Please fix the highlighted fields.</div>}
+        {Object.values(f.errors).some(Boolean) && <div className="alert alert-danger">Please fix the highlighted fields.</div>}
         <div className="card mb-4"><div className="card-header">Basics</div><div className="card-body"><div className="row gx-3">
           <div className="col-md-8"><TextField label="Title" value={v.title} onChange={(x) => f.set("title", x)} error={f.errors.title} maxLength={150} required /></div>
           <div className="col-md-4"><SelectField label="Category" value={v.category} onChange={(x) => f.set("category", x)} empty="Choose…" options={meta.categories.map((c) => ({ value: String(c.id), label: c.name }))} error={f.errors.category} required /></div>
@@ -347,33 +441,47 @@ export function ListingForm() {
         </div></div></div>
         <div className="card mb-4"><div className="card-header">Location &amp; schedule</div><div className="card-body"><div className="row gx-3">
           <div className="col-md-4"><SelectField label="Work mode" value={v.work_mode} onChange={(x) => f.set("work_mode", x)} options={meta.choices.work_mode} required /></div>
-          <div className="col-md-4"><SelectField label="Internship type" value={v.internship_type} onChange={(x) => f.set("internship_type", x)} options={meta.choices.internship_type} required /></div>
-          <div className="col-md-4"><TextField label="Duration (months)" type="number" min={1} max={24} value={v.duration_months} onChange={(x) => f.set("duration_months", x)} error={f.errors.duration_months} required /></div>
+          <div className="col-md-4"><SelectField label={isJob ? "Employment type" : "Internship type"} value={v.internship_type} onChange={(x) => f.set("internship_type", x)} options={meta.choices.internship_type.filter((o) => isJob || o.value !== "contract")} required /></div>
+          {!isJob && <div className="col-md-4"><TextField label="Duration (months)" type="number" min={1} max={24} value={v.duration_months} onChange={(x) => f.set("duration_months", x)} error={f.errors.duration_months} required /></div>}
           {v.work_mode !== "remote" && (
             <>
-              <div className="col-md-4"><SelectField label="City" value={v.city} onChange={(x) => f.set("city", x)} empty="Choose a city" options={meta.cities.map((c) => ({ value: String(c.id), label: `${c.name}, ${c.state}` }))} error={f.errors.city} required /></div>
-              <div className="col-md-8"><TextField label="Address" value={v.address} onChange={(x) => f.set("address", x)} /></div>
+              {!!branchData?.results.length && (
+                <div className="col-md-4"><SelectField label="Office" value={v.branch} onChange={(x) => f.set("branch", x)} empty="Headquarters / other" error={f.errors.branch}
+                  options={branchData.results.map((b) => ({ value: b.id, label: `${b.name} (${b.city_name.split(",")[0]})` }))} help="Students get directions to this office." /></div>
+              )}
+              {!v.branch && (
+                <>
+                  <div className="col-md-4"><SelectField label="City" value={v.city} onChange={(x) => f.set("city", x)} empty="Choose a city" options={meta.cities.map((c) => ({ value: String(c.id), label: `${c.name}, ${c.state}` }))} error={f.errors.city} required /></div>
+                  <div className="col-md-8"><TextField label="Address" value={v.address} onChange={(x) => f.set("address", x)} /></div>
+                </>
+              )}
+              {!branchData?.results.length && <div className="col-12 form-text mb-3 mt-n2">Have several offices? <Link to="/company/profile#offices">Add them in your company profile</Link> and pick one here.</div>}
             </>
           )}
           <div className="col-md-4"><TextField label="Start date" type="date" value={v.start_date} onChange={(x) => f.set("start_date", x)} error={f.errors.start_date} /></div>
           <div className="col-md-4"><TextField label="Application deadline" type="date" value={v.deadline} onChange={(x) => f.set("deadline", x)} error={f.errors.deadline} required /></div>
           <div className="col-md-4"><TextField label="Openings" type="number" min={1} value={v.openings} onChange={(x) => f.set("openings", x)} error={f.errors.openings} required /></div>
         </div></div></div>
-        <div className="card mb-4"><div className="card-header">Stipend &amp; eligibility</div><div className="card-body"><div className="row gx-3">
-          <div className="col-12"><CheckField label="This is a paid internship" checked={v.is_paid} onChange={(x) => f.set("is_paid", x)} /></div>
-          {v.is_paid && (
+        <div className="card mb-4"><div className="card-header">{isJob ? "Salary" : "Stipend"} &amp; eligibility</div><div className="card-body"><div className="row gx-3">
+          {isJob ? (
+            <>
+              <div className="col-md-6"><TextField label="Minimum salary (₹ LPA)" type="number" min={0} step="0.1" value={v.salary_min} onChange={(x) => f.set("salary_min", x)} error={f.errors.salary_min} help="Annual CTC in lakh per annum, e.g. 4.5" /></div>
+              <div className="col-md-6"><TextField label="Maximum salary (₹ LPA)" type="number" min={0} step="0.1" value={v.salary_max} onChange={(x) => f.set("salary_max", x)} error={f.errors.salary_max} required /></div>
+            </>
+          ) : <div className="col-12"><CheckField label="This is a paid internship" checked={v.is_paid} onChange={(x) => f.set("is_paid", x)} /></div>}
+          {!isJob && v.is_paid && (
             <>
               <div className="col-md-6"><TextField label="Minimum stipend (₹/month)" type="number" min={0} value={v.stipend_min} onChange={(x) => f.set("stipend_min", x)} error={f.errors.stipend_min} /></div>
               <div className="col-md-6"><TextField label="Maximum stipend (₹/month)" type="number" min={0} value={v.stipend_max} onChange={(x) => f.set("stipend_max", x)} error={f.errors.stipend_max} required /></div>
             </>
           )}
           <div className="col-md-6"><SelectField label="Qualification" value={v.qualification} onChange={(x) => f.set("qualification", x)} options={meta.choices.qualification} /></div>
-          <div className="col-md-6"><SelectField label="Experience" value={v.experience} onChange={(x) => f.set("experience", x)} options={meta.choices.experience} /></div>
+          <div className="col-md-6"><SelectField label="Experience" value={v.experience} onChange={(x) => f.set("experience", x)} options={meta.choices.experience.filter((o) => isJob ? JOB_EXPERIENCE.includes(o.value) : !["1_3", "3_plus"].includes(o.value))} /></div>
         </div></div></div>
         <div className="d-flex gap-2 flex-wrap">
           <SubmitButton busy={f.busy} className="btn btn-accent btn-lg">{canPublish ? "Save & publish" : "Save (publish after verification)"}</SubmitButton>
           <button type="button" className="btn btn-outline-primary btn-lg" disabled={f.busy} onClick={() => save(false)}>Save as draft</button>
-          <Link className="btn btn-ghost btn-lg" to="/company/internships">Cancel</Link>
+          <Link className="btn btn-ghost btn-lg" to={base}>Cancel</Link>
         </div>
       </form>
     </>
@@ -388,7 +496,7 @@ export function Applicants() {
   const toast = useToast();
   const [query, update] = useQueryState();
   const [q, setQ] = useState(query.q || "");
-  const params = { internship: query.internship, status: query.status, q: query.q, page: query.page };
+  const params = { internship: query.internship, status: query.status, kind: query.kind, q: query.q, page: query.page };
   const { data, reload } = useApi<Paginated<any>>("/company/applications/", params);
   const { data: listings } = useApi<Paginated<any>>("/company/internships/", { page_size: 100 });
   const quick = async (id: string, status: string) => {
@@ -402,20 +510,21 @@ export function Applicants() {
         <h1 className="h3 mb-0">Applicants</h1>
         <button className="btn btn-outline-primary btn-sm" onClick={() => downloadFile("/company/applications/", "applicants.csv", { ...params, export: "csv", page: undefined }).catch((e) => toast(e.message, "danger"))}><i className="bi bi-download me-1" />Export CSV</button>
       </div>
+      <PillTabs items={[{ value: "", label: "All" }, { value: "internship", label: "Internships" }, { value: "job", label: "Jobs" }]} value={query.kind || ""} onChange={(v) => update({ kind: v, internship: "" })} />
       <form className="card mb-3" onSubmit={(e) => { e.preventDefault(); update({ q }); }}><div className="card-body row g-2 align-items-end">
         <div className="col-md-4"><TextField label="Search" className="" value={q} onChange={setQ} placeholder="Name, email or skill" /></div>
-        <div className="col-md-4"><SelectField label="Internship" className="" value={query.internship || ""} onChange={(x) => update({ internship: x })} empty="All internships" options={(listings?.results || []).map((i) => ({ value: i.id, label: i.title }))} /></div>
+        <div className="col-md-4"><SelectField label="Listing" className="" value={query.internship || ""} onChange={(x) => update({ internship: x })} empty="All listings" options={(listings?.results || []).filter((i) => !query.kind || i.kind === query.kind).map((i) => ({ value: i.id, label: `${i.kind === "job" ? "Job · " : ""}${i.title}` }))} /></div>
         <div className="col-md-2"><SelectField label="Status" className="" value={query.status || ""} onChange={(x) => update({ status: x })} empty="Any" options={(meta?.choices.application_status || []).filter((o) => o.value !== "withdrawn")} /></div>
         <div className="col-md-2 d-grid"><button className="btn btn-primary" type="submit">Search</button></div>
       </div></form>
       <div className="card"><div className="table-responsive">
         <table className="table table-hover align-middle">
-          <thead><tr><th>Candidate</th><th>Internship</th><th>Status</th><th>Applied</th><th className="text-end">Actions</th></tr></thead>
+          <thead><tr><th>Candidate</th><th>Applied for</th><th>Status</th><th>Applied</th><th className="text-end">Actions</th></tr></thead>
           <tbody>
             {data?.results.map((a) => (
               <tr key={a.id}>
                 <td><div className="d-flex gap-2 align-items-center"><Avatar name={a.student_name} /><div><Link className="fw-semibold" to={`/company/applications/${a.id}`}>{a.student_name}</Link><div className="small text-muted">{(a.student_headline || a.student_city || "").slice(0, 50)}</div></div></div></td>
-                <td className="small">{a.internship.title}</td>
+                <td className="small">{a.internship.kind === "job" && <span className="chip chip-orange me-1">Job</span>}{a.internship.title}</td>
                 <td><StatusBadge status={a.status} label={a.status_label} /></td>
                 <td className="small text-nowrap">{fmtDate(a.created_at, { day: "2-digit", month: "short" })}</td>
                 <td className="text-end text-nowrap">

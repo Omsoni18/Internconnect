@@ -146,6 +146,27 @@ class Review(UUIDModel):
         return f"{self.rating}★ {self.company}"
 
 
+class CompanyBranch(UUIDModel):
+    """An additional office of a company (the headquarters lives on CompanyProfile).
+
+    Listings can be tied to a branch so students see - and get directions to - the right office.
+    """
+
+    company = models.ForeignKey(CompanyProfile, on_delete=models.CASCADE, related_name="branches")
+    name = models.CharField(max_length=100, help_text="e.g. Whitefield office")
+    address = models.CharField(max_length=255)
+    city = models.ForeignKey("core.City", on_delete=models.PROTECT, related_name="company_branches")
+    latitude = models.DecimalField(max_digits=9, decimal_places=6)
+    longitude = models.DecimalField(max_digits=9, decimal_places=6)
+
+    class Meta:
+        ordering = ["name"]
+        constraints = [models.UniqueConstraint(fields=["company", "name"], name="uniq_branch_name_per_company")]
+
+    def __str__(self):
+        return f"{self.company.name} - {self.name}"
+
+
 class CompanyPlace(UUIDModel):
     """A real office imported from OpenStreetMap that hasn't joined InternConnect.
 

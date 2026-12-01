@@ -25,7 +25,7 @@ from interviews.serializers import InterviewSerializer
 from notifications.models import Notification
 from notifications.services import notify_many
 
-from .models import CompanyPlace, CompanyProfile, CompanyVerification, PlaceClaim, Review
+from .models import CompanyBranch, CompanyPlace, CompanyProfile, CompanyVerification, PlaceClaim, Review
 
 # (min_lat, min_lng, max_lat, max_lng) - generous box around India incl. islands.
 INDIA_BOUNDS = (6.0, 68.0, 37.6, 97.5)
@@ -187,13 +187,18 @@ def dashboard(request):
         application__internship__company=cp, status__in=["scheduled", "reschedule"], scheduled_at__gte=timezone.now()
     ).select_related("application__student__user", "application__internship__company").order_by("scheduled_at")[:5]
     top = listings.filter(status="published").annotate(n_apps=Count("applications")).select_related(
-        "company", "category", "city").order_by("-published_at")[:5]
+        "company", "category", "city", "branch").order_by("-published_at")[:5]
     latest_v = cp.latest_verification
     return Response({
         "company": CompanyProfileSerializer(cp).data,
         "verification_status": latest_v.status if latest_v else None,
         "stats": {
             "live": listings.filter(status="published", deadline__gte=timezone.localdate()).count(),
+            "live_internships": listings.filter(kind="internship", status="published",
+                                                deadline__gte=timezone.localdate()).count(),
+            "live_jobs": listings.filter(kind="job", status="published", deadline__gte=timezone.localdate()).count(),
+            "job_applications": apps.filter(internship__kind="job").count(),
+            "internship_applications": apps.filter(internship__kind="internship").count(),
             "drafts": listings.filter(status="draft").count(),
             "applications": apps.count(),
             "new": apps.filter(status="applied").count(),
@@ -202,7 +207,7 @@ def dashboard(request):
         },
         "recent_applications": CompanyApplicationSerializer(
             apps.select_related("student__user", "student__city", "internship__company", "internship__category",
-                                "internship__city", "resume").order_by("-created_at")[:6], many=True).data,
+                                "internship__city", "internship__branch", "resume").order_by("-created_at")[:6], many=True).data,
         "top_listings": [dict(InternshipCardSerializer(i).data, n_apps=i.n_apps, views_count=i.views_count)
                          for i in top],
         "upcoming_interviews": InterviewSerializer(upcoming, many=True, context={"company": True}).data,
@@ -227,11 +232,12 @@ def public_profile(request, slug):
     if not cp.address_public:
         data["address"] = ""
     data["location"] = map_location(cp)
+    data["branches"] = [_branch(b) for b in cp.branches.select_related("city")]
     data["review_count"] = cp.reviews.filter(is_visible=True).count()
     data.update({
         "average_rating": cp.average_rating,
         "listings": InternshipCardSerializer(
-            Internship.objects.live().filter(company=cp).select_related("company", "category", "city"), many=True).data,
+            Internship.objects.live().filter(company=cp).select_related("company", "category", "city", "branch"), many=True).data,
         "reviews": ReviewSerializer(cp.reviews.filter(is_visible=True).select_related("student__user"), many=True).data,
         "can_review": can_review,
         "is_owner": bool(user.is_authenticated and cp.user_id == user.pk),
@@ -294,6 +300,7 @@ def map_companies(request):
           .filter(Q(latitude__isnull=False) | Q(city__isnull=False))
           .select_related("city", "industry")
           .annotate(open_count=Count("internships", filter=Q(internships__in=live), distinct=True),
+                    jobs_count=Count("internships", filter=Q(internships__in=live.filter(kind="job")), distinct=True),
                     rating=Avg("reviews__rating", filter=Q(reviews__is_visible=True)),
                     review_count=Count("reviews", filter=Q(reviews__is_visible=True), distinct=True)))
     q = (request.query_params.get("q") or "").strip()[:80]
@@ -307,17 +314,26 @@ def map_companies(request):
         qs = qs.filter(city_id=int(city))
     if request.query_params.get("hiring") in ("1", "true"):
         qs = qs.filter(open_count__gt=0)
+    kind = request.query_params.get("kind")
+    if kind == "job":
+        qs = qs.filter(jobs_count__gt=0)
+    elif kind == "internship":
+        qs = qs.filter(id__in=live.filter(kind="internship").values("company_id"))
 
     companies = list(qs.order_by("-open_count", "name")[:1000])
     top = {}
-    for i in (live.filter(company__in=companies).select_related("category")
-              .order_by("company_id", "-published_at").values("company_id", "id", "title", "slug", "category__name",
-                                                                "work_mode", "stipend_min", "stipend_max")):
-        top.setdefault(i["company_id"], [])
-        if len(top[i["company_id"]]) < 3:
-            top[i["company_id"]].append({
-                "id": i["id"], "title": i["title"], "slug": i["slug"], "category": i["category__name"],
-                "work_mode": i["work_mode"], "stipend_min": i["stipend_min"], "stipend_max": i["stipend_max"]})
+    for i in (live.filter(company__in=companies).select_related("category", "branch")
+              .order_by("company_id", "kind", "-published_at")):
+        rows = top.setdefault(i.company_id, [])
+        if sum(1 for r in rows if r["kind"] == i.kind) < 5:
+            rows.append({"id": i.id, "title": i.title, "slug": i.slug, "kind": i.kind, "category": i.category.name,
+                         "work_mode": i.work_mode, "type_label": i.get_internship_type_display(),
+                         "pay": i.stipend_display, "is_paid": i.is_paid, "branch_name": i.branch.name if i.branch else None,
+                         "stipend_min": i.stipend_min, "stipend_max": i.stipend_max,
+                         "salary_min": i.salary_min, "salary_max": i.salary_max})
+    branches = {}
+    for b in CompanyBranch.objects.filter(company__in=companies).select_related("city"):
+        branches.setdefault(b.company_id, []).append(_branch(b))
     results = []
     for cp in companies:
         results.append({
@@ -327,6 +343,9 @@ def map_companies(request):
             "address": cp.address if cp.address_public else "",
             "location": map_location(cp),
             "open_count": cp.open_count,
+            "jobs_count": cp.jobs_count,
+            "internships_count": cp.open_count - cp.jobs_count,
+            "branches": branches.get(cp.id, []),
             "average_rating": round(cp.rating, 2) if cp.rating is not None else None,
             "review_count": cp.review_count,
             "internships": top.get(cp.id, []),
@@ -407,3 +426,64 @@ def place_claim(request, pk):
                 link="/staff/claims", kind=Notification.Kind.VERIFICATION, email=False)
     return Response({"detail": "Claim sent. Our team will check it and update the map, usually within 2 working days.",
                      "status": claim.status}, status=201)
+
+
+# ------------------------------------------------------------------ office branches
+
+def _branch(b):
+    return {"id": b.id, "name": b.name, "address": b.address, "city": b.city_id, "city_name": str(b.city),
+            "location": {"lat": float(b.latitude), "lng": float(b.longitude), "precise": True}}
+
+
+class BranchSerializer(serializers.ModelSerializer):
+    city = serializers.PrimaryKeyRelatedField(queryset=City.objects.all())
+
+    class Meta:
+        model = CompanyBranch
+        fields = ["name", "address", "city", "latitude", "longitude"]
+
+    def validate(self, attrs):
+        lat = attrs.get("latitude", getattr(self.instance, "latitude", None))
+        lng = attrs.get("longitude", getattr(self.instance, "longitude", None))
+        if lat is None or lng is None or not (INDIA_BOUNDS[0] <= float(lat) <= INDIA_BOUNDS[2]
+                                              and INDIA_BOUNDS[1] <= float(lng) <= INDIA_BOUNDS[3]):
+            raise serializers.ValidationError({"latitude": "Drop the office pin on the map (inside India)."})
+        company = self.context["company"]
+        name = attrs.get("name", getattr(self.instance, "name", ""))
+        dup = CompanyBranch.objects.filter(company=company, name__iexact=name)
+        if self.instance:
+            dup = dup.exclude(pk=self.instance.pk)
+        if dup.exists():
+            raise serializers.ValidationError({"name": "You already have an office with this name."})
+        return attrs
+
+
+@api_view(["GET", "POST"])
+@permission_classes([IsAuthenticated, IsCompany])
+def branches(request):
+    cp = request.user.company_profile
+    if request.method == "POST":
+        if cp.branches.count() >= 50:
+            raise ValidationError({"detail": "You can list up to 50 offices."})
+        ser = BranchSerializer(data=request.data, context={"company": cp})
+        ser.is_valid(raise_exception=True)
+        b = ser.save(company=cp)
+        audit(request, "company.branch_created", b)
+        return Response(_branch(b), status=201)
+    return Response({"results": [_branch(b) for b in cp.branches.select_related("city")]})
+
+
+@api_view(["PATCH", "DELETE"])
+@permission_classes([IsAuthenticated, IsCompany])
+def branch_detail(request, pk):
+    b = get_object_or_404(CompanyBranch, pk=pk, company=request.user.company_profile)
+    if request.method == "DELETE":
+        audit(request, "company.branch_deleted", b)
+        b.delete()  # listings keep their city; their branch link is cleared
+        return Response(status=204)
+    ser = BranchSerializer(b, data=request.data, partial=True, context={"company": b.company})
+    ser.is_valid(raise_exception=True)
+    b = ser.save()
+    # Keep on-site listings at this office in sync with its city/address.
+    b.listings.exclude(work_mode="remote").update(city=b.city)
+    return Response(_branch(b))

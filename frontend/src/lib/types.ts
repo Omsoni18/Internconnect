@@ -54,6 +54,12 @@ export interface CompanyMini {
 
 export interface InternshipCard {
   id: string;
+  kind: "internship" | "job";
+  kind_label: string;
+  type_label: string;
+  salary_min: number;
+  salary_max: number;
+  branch_name: string | null;
   slug: string;
   title: string;
   company: CompanyMini;
@@ -66,7 +72,7 @@ export interface InternshipCard {
   stipend_min: number;
   stipend_max: number;
   stipend: string;
-  duration_months: number;
+  duration_months: number | null;
   experience: string;
   deadline: string;
   days_left: number;

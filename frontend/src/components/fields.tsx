@@ -34,6 +34,7 @@ export function TextField(
     inputMode?: "text" | "tel" | "numeric" | "email" | "url";
     min?: string | number;
     max?: string | number;
+    step?: string | number;
     maxLength?: number;
     list?: string;
     disabled?: boolean;
@@ -41,7 +42,7 @@ export function TextField(
   },
 ) {
   const id = useId();
-  const { value, onChange, type = "text", placeholder, autoComplete, inputMode, min, max, maxLength, list, disabled, name } = props;
+  const { value, onChange, type = "text", placeholder, autoComplete, inputMode, min, max, step, maxLength, list, disabled, name } = props;
   return (
     <Wrap {...props} id={id}>
       <input
@@ -56,6 +57,7 @@ export function TextField(
         inputMode={inputMode}
         min={min}
         max={max}
+        step={step}
         maxLength={maxLength}
         list={list}
         disabled={disabled}
