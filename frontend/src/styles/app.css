@@ -285,6 +285,7 @@ footer.site h6 { color: #fff; font-weight: 700; }
 .category-tile > span:last-child { min-width: 0; }
 .category-tile .name { overflow-wrap: break-word; hyphens: auto; }
 @media (max-width: 575.98px) { .category-tile { padding: .75rem; gap: .6rem; } .category-tile .ico { width: 34px; height: 34px; font-size: 1rem; border-radius: 10px; } .category-tile .name { font-size: .88rem; } }
+@media (max-width: 399.98px) { .category-tile { flex-direction: column; align-items: flex-start; } }
 
 /* ---------------------------------------------------------------- SPA additions */
 .page-loading { min-height: 50vh; display: flex; align-items: center; justify-content: center; }
