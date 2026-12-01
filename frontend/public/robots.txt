@@ -1,0 +1,14 @@
+User-agent: *
+Allow: /
+Disallow: /api/
+Disallow: /media/
+Disallow: /student/
+Disallow: /company/
+Disallow: /staff
+Disallow: /applications
+Disallow: /interviews
+Disallow: /notifications
+Disallow: /settings
+Disallow: /onboarding
+Disallow: /verify-email
+Disallow: /reset-password
