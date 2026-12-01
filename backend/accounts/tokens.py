@@ -1,3 +1,4 @@
+import logging
 """JWT issuing with an httpOnly refresh-token cookie, plus signed email links."""
 from urllib.parse import urlencode, urlparse
 
@@ -83,7 +84,10 @@ def read_email_token(token):
 
 def _send(template, subject, user, context):
     body = render_to_string(f"emails/{template}.txt", {"user": user, **context})
-    send_mail(subject, body, settings.DEFAULT_FROM_EMAIL, [user.email], fail_silently=False)
+    try:
+        send_mail(subject, body, settings.DEFAULT_FROM_EMAIL, [user.email], fail_silently=False)
+    except Exception:  # an email outage must not break sign-up; the user can press "Resend"
+        logging.getLogger(__name__).exception("Could not send %s email to user %s", template, user.pk)
 
 
 def send_verification_email(user):

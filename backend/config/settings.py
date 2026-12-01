@@ -269,7 +269,11 @@ OTP_SEND_LIMIT_PER_HOUR = env.int("OTP_SEND_LIMIT_PER_HOUR", default=5)
 OTP_RESEND_COOLDOWN_SECONDS = 45
 
 # ---------------------------------------------------------------- email
-EMAIL_BACKEND = env("EMAIL_BACKEND", default="django.core.mail.backends.smtp.EmailBackend")
+# BREVO_API_KEY switches email to Brevo's HTTPS API (works where SMTP ports are blocked,
+# e.g. Render's free plan). Otherwise SMTP with the EMAIL_* settings below.
+BREVO_API_KEY = env("BREVO_API_KEY", default="")
+EMAIL_BACKEND = env("EMAIL_BACKEND", default="core.email_backends.BrevoAPIBackend" if BREVO_API_KEY
+                    else "django.core.mail.backends.smtp.EmailBackend")
 EMAIL_HOST = env("EMAIL_HOST", default="localhost")
 EMAIL_PORT = env.int("EMAIL_PORT", default=587)
 EMAIL_HOST_USER = env("EMAIL_HOST_USER", default="")
