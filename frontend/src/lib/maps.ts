@@ -45,6 +45,8 @@ export interface MapCompany {
   review_count: number;
   internships: MapListing[];
   branches: MapBranch[];
+  photos: string[];
+  cover_image: string | null;
 }
 
 export interface MapPlace {

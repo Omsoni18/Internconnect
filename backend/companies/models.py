@@ -27,6 +27,7 @@ class CompanyProfile(UUIDModel):
     name = models.CharField(max_length=150, db_index=True)
     slug = models.SlugField(max_length=170, unique=True)
     logo = models.ImageField(upload_to=RandomFilename("companies/logos"), blank=True, validators=[validate_image])
+    cover_image = models.ImageField(upload_to=RandomFilename("companies/covers"), blank=True)
     tagline = models.CharField(max_length=160, blank=True)
     description = models.TextField(max_length=5000, blank=True)
     industry = models.ForeignKey(
@@ -214,6 +215,25 @@ class ReviewReport(UUIDModel):
     class Meta:
         ordering = ["-created_at"]
         constraints = [models.UniqueConstraint(fields=["review", "reporter"], name="one_report_per_user_review")]
+
+
+class CompanyPhoto(UUIDModel):
+    """Public office / workplace photos shown on the company page and map."""
+
+    class Kind(models.TextChoices):
+        OFFICE = "office", "Office"
+        WORKPLACE = "workplace", "Workplace"
+        TEAM = "team", "Team"
+        EVENT = "event", "Event"
+
+    company = models.ForeignKey(CompanyProfile, on_delete=models.CASCADE, related_name="photos")
+    image = models.ImageField(upload_to=RandomFilename("companies/photos"))
+    caption = models.CharField(max_length=140, blank=True)
+    kind = models.CharField(max_length=10, choices=Kind.choices, default=Kind.OFFICE)
+    order = models.PositiveSmallIntegerField(default=0)
+
+    class Meta:
+        ordering = ["order", "created_at"]
 
 
 class CompanyBranch(UUIDModel):

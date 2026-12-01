@@ -43,7 +43,18 @@ const placePinHtml = (p: { name: string }) => `<div class="map-dot"><i class="bi
 
 // ------------------------------------------------------------------ explore map
 
-export function ExploreMap({ companies, places, selection, onSelect, me, fitKey, route, styleKey, tilt, onViewport }: {
+function circlePolygon(c: LatLng, km: number, steps = 72) {
+  const coords: [number, number][] = [];
+  const dLat = km / 110.574;
+  const dLng = km / (111.32 * Math.cos((c.lat * Math.PI) / 180));
+  for (let i = 0; i <= steps; i++) {
+    const t = (i / steps) * 2 * Math.PI;
+    coords.push([c.lng + dLng * Math.cos(t), c.lat + dLat * Math.sin(t)]);
+  }
+  return { type: "Feature", geometry: { type: "Polygon", coordinates: [coords] }, properties: {} };
+}
+
+export function ExploreMap({ companies, places, selection, onSelect, me, fitKey, route, styleKey, tilt, onViewport, circle, focus }: {
   companies: MapCompany[];
   places: MapPlace[];
   selection: Selection;
@@ -55,6 +66,10 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
   styleKey: MapStyleKey;
   tilt: boolean;
   onViewport: (bbox: [number, number, number, number], zoom: number) => void;
+  /** search radius to draw around the chosen origin */
+  circle?: { at: LatLng; km: number } | null;
+  /** centre the map here (e.g. a chosen city) when there is no radius */
+  focus?: LatLng | null;
 }) {
   const el = useRef<HTMLDivElement>(null);
   const map = useRef<MLMap | null>(null);
@@ -62,6 +77,7 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
   const meMarker = useRef<Marker | null>(null);
   const data = useRef<any>({ type: "FeatureCollection", features: [] });
   const routeData = useRef<any>({ type: "FeatureCollection", features: [] });
+  const circleData = useRef<any>({ type: "FeatureCollection", features: [] });
   const selKey = selection ? `${selection.kind}:${selection.id}` : "";
   const live = useRef({ onSelect, onViewport, selKey });
   live.current = { onSelect, onViewport, selKey };
@@ -74,6 +90,11 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
       });
       // Invisible layer so the clustered source loads; the visible pins are HTML markers.
       m.addLayer({ id: "points-hit", type: "circle", source: "points", paint: { "circle-radius": 1, "circle-opacity": 0 } });
+    }
+    if (!m.getSource("radius")) {
+      m.addSource("radius", { type: "geojson", data: circleData.current });
+      m.addLayer({ id: "radius-fill", type: "fill", source: "radius", paint: { "fill-color": "#17396d", "fill-opacity": 0.06 } });
+      m.addLayer({ id: "radius-line", type: "line", source: "radius", paint: { "line-color": "#17396d", "line-width": 2, "line-dasharray": [2, 2] } });
     }
     if (!m.getSource("route")) {
       m.addSource("route", { type: "geojson", data: routeData.current });
@@ -159,7 +180,23 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
   }, [companies, places]);
 
   useEffect(() => {
+    circleData.current = { type: "FeatureCollection", features: circle ? [circlePolygon(circle.at, circle.km)] : [] };
+    (map.current?.getSource("radius") as GeoJSONSource | undefined)?.setData(circleData.current);
+  }, [circle?.at.lat, circle?.at.lng, circle?.km]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
     const m = map.current!;
+    if (circle) {
+      const ring = (circlePolygon(circle.at, circle.km).geometry.coordinates[0]) as [number, number][];
+      const b = new maplibregl.LngLatBounds();
+      ring.forEach((pt) => b.extend(pt));
+      m.fitBounds(b, { padding: isMobile() ? { top: 150, bottom: 110, left: 20, right: 20 } : 40, duration: 600 });
+      return;
+    }
+    if (focus) {
+      m.easeTo({ center: [focus.lng, focus.lat], zoom: 11.5, duration: 700 });
+      return;
+    }
     if (!companies.length) return;
     const b = new maplibregl.LngLatBounds();
     companies.forEach((c) => b.extend([c.location.lng, c.location.lat]));

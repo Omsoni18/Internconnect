@@ -2,9 +2,11 @@ import { lazy, Suspense, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import InternshipCard from "../../components/InternshipCard";
 import ReportBox from "../../components/ReportBox";
+import { PhotoGallery } from "../../components/Gallery";
 import CompanyReviews from "../../components/Reviews";
 import { Empty, ErrorState, Loading, LogoBox, Stars } from "../../components/ui";
 import { useAuth } from "../../lib/auth";
+import { mediaUrl } from "../../lib/api";
 import { useApi, useDocumentTitle } from "../../lib/hooks";
 import { directionsUrl } from "../../lib/maps";
 
@@ -25,7 +27,7 @@ export default function CompanyPublic() {
 
   return (
     <>
-      <header className="page-header">
+      <header className={`page-header ${c.cover_image ? "has-cover" : ""}`} style={c.cover_image ? { backgroundImage: `linear-gradient(180deg, rgba(7,19,40,.55), rgba(7,19,40,.85)), url(${mediaUrl(c.cover_image)})` } : undefined}>
         <div className="container d-flex gap-3 align-items-center">
           <LogoBox src={c.logo} name={c.name} size="lg" />
           <div>
@@ -44,6 +46,7 @@ export default function CompanyPublic() {
               <h2 className="section-title">About</h2>
               <p className="text-pre-line">{c.description || "This company hasn't added a description yet."}</p>
             </div></div>
+            <PhotoGallery photos={c.photos || []} />
             <div className="kind-switch mb-3" role="tablist">
               <button type="button" role="tab" aria-selected={tab === "internship"} className={tab === "internship" ? "active" : ""} onClick={() => setTab("internship")}><i className="bi bi-mortarboard me-1" />Internships ({interns.length})</button>
               <button type="button" role="tab" aria-selected={tab === "job"} className={tab === "job" ? "active" : ""} onClick={() => setTab("job")}><i className="bi bi-briefcase me-1" />Jobs ({jobs.length})</button>

@@ -171,6 +171,7 @@ FILE_UPLOAD_MAX_MEMORY_SIZE = 2 * 1024 * 1024
 DATA_UPLOAD_MAX_MEMORY_SIZE = 10 * 1024 * 1024
 MAX_RESUME_SIZE = 4 * 1024 * 1024  # keep below proxy body limits
 MAX_IMAGE_SIZE = 2 * 1024 * 1024
+MAX_PHOTO_SIZE = 8 * 1024 * 1024  # gallery photos straight from a phone; re-encoded on upload
 MAX_DOCUMENT_SIZE = 4 * 1024 * 1024
 
 # ---------------------------------------------------------------- REST framework & JWT

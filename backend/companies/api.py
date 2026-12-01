@@ -17,7 +17,7 @@ from core.audit import audit
 from core.media import media_url
 from core.models import City, Report
 from core.permissions import IsCompany, has_role
-from core.validators import validate_image
+from core.validators import clean_photo, validate_image
 from internships.models import Category, Internship
 from internships.serializers import InternshipCardSerializer
 from interviews.models import Interview
@@ -25,7 +25,7 @@ from interviews.serializers import InterviewSerializer
 from notifications.models import Notification
 from notifications.services import notify_many
 
-from .models import CompanyBranch, CompanyPlace, CompanyProfile, CompanyVerification, PlaceClaim, Review
+from .models import CompanyBranch, CompanyPhoto, CompanyPlace, CompanyProfile, CompanyVerification, PlaceClaim, Review
 
 # (min_lat, min_lng, max_lat, max_lng) - generous box around India incl. islands.
 INDIA_BOUNDS = (6.0, 68.0, 37.6, 97.5)
@@ -36,6 +36,7 @@ FREE_MAIL_DOMAINS = {"gmail.com", "yahoo.com", "yahoo.co.in", "outlook.com", "ho
 
 class CompanyProfileSerializer(serializers.ModelSerializer):
     logo = serializers.SerializerMethodField()
+    cover_image = serializers.SerializerMethodField()
     industry = serializers.PrimaryKeyRelatedField(queryset=Category.objects.filter(is_active=True), allow_null=True,
                                                   required=False)
     city = serializers.PrimaryKeyRelatedField(queryset=City.objects.all(), allow_null=True, required=False)
@@ -45,7 +46,7 @@ class CompanyProfileSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = CompanyProfile
-        fields = ["id", "name", "slug", "logo", "tagline", "description", "industry", "industry_name", "website",
+        fields = ["id", "name", "slug", "logo", "cover_image", "tagline", "description", "industry", "industry_name", "website",
                   "company_size", "size_label", "founded_year", "city", "city_name", "address", "contact_name",
                   "contact_phone", "linkedin_url", "latitude", "longitude", "address_public", "is_verified",
                   "is_suspended"]
@@ -53,6 +54,9 @@ class CompanyProfileSerializer(serializers.ModelSerializer):
 
     def get_logo(self, obj):
         return media_url(obj.logo)
+
+    def get_cover_image(self, obj):
+        return media_url(obj.cover_image)
 
     def get_city_name(self, obj):
         return str(obj.city) if obj.city else None
@@ -233,6 +237,7 @@ def public_profile(request, slug):
         data["address"] = ""
     data["location"] = map_location(cp)
     data["branches"] = [_branch(b) for b in cp.branches.select_related("city")]
+    data["photos"] = [_photo(p) for p in cp.photos.all()]
     data["review_count"] = cp.reviews.filter(is_visible=True).count()
     from .reviews import summary
     data["review_summary"] = summary(cp)
@@ -316,6 +321,11 @@ def map_companies(request):
                          "pay": i.stipend_display, "is_paid": i.is_paid, "branch_name": i.branch.name if i.branch else None,
                          "stipend_min": i.stipend_min, "stipend_max": i.stipend_max,
                          "salary_min": i.salary_min, "salary_max": i.salary_max})
+    photos = {}
+    for ph in CompanyPhoto.objects.filter(company__in=companies).order_by("company_id", "order", "created_at"):
+        lst = photos.setdefault(ph.company_id, [])
+        if len(lst) < 6:
+            lst.append(media_url(ph.image))
     branches = {}
     for b in CompanyBranch.objects.filter(company__in=companies).select_related("city"):
         branches.setdefault(b.company_id, []).append(_branch(b))
@@ -331,6 +341,8 @@ def map_companies(request):
             "jobs_count": cp.jobs_count,
             "internships_count": cp.open_count - cp.jobs_count,
             "branches": branches.get(cp.id, []),
+            "photos": photos.get(cp.id, []),
+            "cover_image": media_url(cp.cover_image),
             "average_rating": round(cp.rating, 2) if cp.rating is not None else None,
             "review_count": cp.review_count,
             "internships": top.get(cp.id, []),
@@ -472,3 +484,78 @@ def branch_detail(request, pk):
     # Keep on-site listings at this office in sync with its city/address.
     b.listings.exclude(work_mode="remote").update(city=b.city)
     return Response(_branch(b))
+
+
+# ------------------------------------------------------------------ cover image & photo gallery
+
+MAX_PHOTOS = 24
+
+
+def _photo(p):
+    return {"id": p.id, "url": media_url(p.image), "caption": p.caption, "kind": p.kind,
+            "kind_label": p.get_kind_display(), "order": p.order}
+
+
+def _clean_or_400(upload, field):
+    if not upload:
+        raise ValidationError({field: "Choose an image."})
+    try:
+        return clean_photo(upload)
+    except DjangoValidationError as exc:
+        raise ValidationError({field: exc.messages})
+
+
+@api_view(["POST", "DELETE"])
+@permission_classes([IsAuthenticated, IsCompany])
+@parser_classes([MultiPartParser, FormParser])
+def cover(request):
+    cp = _company(request)
+    if cp.cover_image:
+        cp.cover_image.delete(save=False)
+    if request.method == "POST":
+        cp.cover_image.save("cover.jpg", _clean_or_400(request.FILES.get("image"), "image"), save=False)
+    cp.save(update_fields=["cover_image", "updated_at"])
+    return Response(CompanyProfileSerializer(cp).data)
+
+
+@api_view(["GET", "POST"])
+@permission_classes([IsAuthenticated, IsCompany])
+@parser_classes([MultiPartParser, FormParser])
+def photos(request):
+    cp = _company(request)
+    if request.method == "POST":
+        files = request.FILES.getlist("images")
+        if not files:
+            raise ValidationError({"images": "Choose at least one photo."})
+        if cp.photos.count() + len(files) > MAX_PHOTOS:
+            raise ValidationError({"images": f"You can show up to {MAX_PHOTOS} photos."})
+        kind = request.data.get("kind") if request.data.get("kind") in CompanyPhoto.Kind.values else "office"
+        cleaned = [_clean_or_400(f, "images") for f in files]  # validate all before saving any
+        start = cp.photos.count()
+        for i, content in enumerate(cleaned):
+            p = CompanyPhoto(company=cp, kind=kind, order=start + i,
+                             caption=(request.data.get("caption") or "").strip()[:140])
+            p.image.save("photo.jpg", content, save=True)
+        audit(request, "company.photos_added", cp, count=len(cleaned))
+    return Response({"results": [_photo(p) for p in cp.photos.all()]}, status=201 if request.method == "POST" else 200)
+
+
+@api_view(["PATCH", "DELETE"])
+@permission_classes([IsAuthenticated, IsCompany])
+def photo_detail(request, pk):
+    p = get_object_or_404(CompanyPhoto, pk=pk, company=_company(request))
+    if request.method == "DELETE":
+        p.image.delete(save=False)
+        p.delete()
+        return Response(status=204)
+    if "caption" in request.data:
+        p.caption = (request.data.get("caption") or "").strip()[:140]
+    if request.data.get("kind") in CompanyPhoto.Kind.values:
+        p.kind = request.data["kind"]
+    if "order" in request.data:
+        try:
+            p.order = max(0, int(request.data["order"]))
+        except (TypeError, ValueError):
+            raise ValidationError({"order": "Use a number."})
+    p.save()
+    return Response(_photo(p))

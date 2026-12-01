@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { ExploreMap } from "../../components/MapView";
 import { useToast } from "../../components/toast";
 import { ErrorState, LogoBox, Stars } from "../../components/ui";
-import { api } from "../../lib/api";
+import { api, mediaUrl } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
 import { useApi, useDocumentTitle, useQueryState } from "../../lib/hooks";
 import {
@@ -19,6 +19,12 @@ const TRAVEL = [
   { mode: "foot", icon: "person-walking", label: "Walk" },
 ] as const;
 const PLACES_MIN_ZOOM = 11;
+
+type Origin = { label: string; at: LatLng };
+const fromText = (o: Origin) => (o.label === "you" ? "from you" : `from ${o.label}`);
+/** Distance from the origin to the company's nearest office (HQ or branch). */
+const companyKm = (o: LatLng, c: MapCompany) => Math.min(distanceKm(o, c.location), ...c.branches.map((b) => distanceKm(o, b.location)));
+const RADII = [5, 10, 25, 50, 100];
 
 type Target = { name: string; address?: string; city_name?: string | null; location: MapCompany["location"] };
 
@@ -72,14 +78,14 @@ function MapControls({ styleKey, setStyleKey, tilt, setTilt }: { styleKey: MapSt
 
 // ------------------------------------------------------------------ rows
 
-function CompanyRow({ c, me, onClick }: { c: MapCompany; me: LatLng | null; onClick: () => void }) {
+function CompanyRow({ c, origin, onClick }: { c: MapCompany; origin: Origin | null; onClick: () => void }) {
   return (
     <button type="button" className="map-row" onClick={onClick}>
       <LogoBox src={c.logo} name={c.name} />
       <span className="min-w-0 flex-grow-1 text-start">
         <span className="d-block fw-semibold text-truncate">{c.name} <i className="bi bi-patch-check-fill text-warning small" /></span>
         <span className="d-block small text-muted text-truncate">
-          {[c.industry_name, c.city_name?.split(",")[0]].filter(Boolean).join(" · ")}{me && <> · {fmtKm(distanceKm(me, c.location))}</>}
+          {[c.industry_name, c.city_name?.split(",")[0]].filter(Boolean).join(" · ")}{origin && <> · {fmtKm(companyKm(origin.at, c))}</>}
         </span>
         <Rating c={c} />
       </span>
@@ -91,14 +97,14 @@ function CompanyRow({ c, me, onClick }: { c: MapCompany; me: LatLng | null; onCl
   );
 }
 
-function PlaceRow({ p, me, onClick }: { p: MapPlace; me: LatLng | null; onClick: () => void }) {
+function PlaceRow({ p, origin, onClick }: { p: MapPlace; origin: Origin | null; onClick: () => void }) {
   return (
     <button type="button" className="map-row is-place" onClick={onClick}>
       <span className="map-row-icon"><i className="bi bi-building" /></span>
       <span className="min-w-0 flex-grow-1 text-start">
         <span className="d-block fw-semibold text-truncate">{p.name}</span>
         <span className="d-block small text-muted text-truncate">
-          {[p.category, p.address || p.city_name?.split(",")[0]].filter(Boolean).join(" · ")}{me && <> · {fmtKm(distanceKm(me, p.location))}</>}
+          {[p.category, p.address || p.city_name?.split(",")[0]].filter(Boolean).join(" · ")}{origin && <> · {fmtKm(distanceKm(origin.at, p.location))}</>}
         </span>
       </span>
     </button>
@@ -119,7 +125,7 @@ function ActionBar({ target, onRoute }: { target: Target; onRoute: () => void })
   );
 }
 
-function CompanyPanel({ c, me, onClose, onRoute }: { c: MapCompany; me: LatLng | null; onClose: () => void; onRoute: () => void }) {
+function CompanyPanel({ c, origin, onClose, onRoute }: { c: MapCompany; origin: Origin | null; onClose: () => void; onRoute: () => void }) {
   const [tab, setTab] = useState<"internship" | "job">(c.internships_count || !c.jobs_count ? "internship" : "job");
   const rows = c.internships.filter((i) => i.kind === tab);
   const total = tab === "job" ? c.jobs_count : c.internships_count;
@@ -135,10 +141,13 @@ function CompanyPanel({ c, me, onClose, onRoute }: { c: MapCompany; me: LatLng |
         <button type="button" className="btn btn-ghost btn-icon" onClick={onClose} aria-label="Close"><i className="bi bi-x-lg" /></button>
       </div>
       <ActionBar target={c} onRoute={onRoute} />
+      {c.photos.length > 0 && (
+        <div className="map-photos" aria-label="Photos">{c.photos.map((u, i) => <img key={i} src={mediaUrl(u)} alt="" loading="lazy" />)}</div>
+      )}
       {c.tagline && <p className="small mb-2">{c.tagline}</p>}
       <div className="small d-grid gap-1">
         <div><i className="bi bi-geo-alt me-2 text-muted" />{c.address || c.city_name}{!c.location.precise && <span className="text-muted"> (approximate – city centre)</span>}</div>
-        {me && <div><i className="bi bi-signpost-split me-2 text-muted" />{fmtKm(distanceKm(me, c.location))} from you</div>}
+        {origin && <div><i className="bi bi-signpost-split me-2 text-muted" />{fmtKm(companyKm(origin.at, c))} {fromText(origin)} (straight line)</div>}
       </div>
       {c.branches.length > 0 && (
         <div className="small mt-2"><i className="bi bi-buildings me-2 text-muted" />{c.branches.length + 1} offices: {c.branches.map((b) => b.name).join(", ")}</div>
@@ -166,7 +175,7 @@ function CompanyPanel({ c, me, onClose, onRoute }: { c: MapCompany; me: LatLng |
   );
 }
 
-function PlacePanel({ base, me, onClose, onRoute }: { base: MapPlace; me: LatLng | null; onClose: () => void; onRoute: () => void }) {
+function PlacePanel({ base, origin, onClose, onRoute }: { base: MapPlace; origin: Origin | null; onClose: () => void; onRoute: () => void }) {
   const { user } = useAuth();
   const toast = useToast();
   const { data, reload } = useApi<MapPlace>(`/places/${base.id}/`);
@@ -187,7 +196,7 @@ function PlacePanel({ base, me, onClose, onRoute }: { base: MapPlace; me: LatLng
       <ActionBar target={p} onRoute={onRoute} />
       <div className="small d-grid gap-1">
         <div><i className="bi bi-geo-alt me-2 text-muted" />{p.address || p.city_name || "Address not listed"}</div>
-        {me && <div><i className="bi bi-signpost-split me-2 text-muted" />{fmtKm(distanceKm(me, p.location))} from you</div>}
+        {origin && <div><i className="bi bi-signpost-split me-2 text-muted" />{fmtKm(distanceKm(origin.at, p.location))} {fromText(origin)} (straight line)</div>}
         {p.website && <div><i className="bi bi-globe me-2 text-muted" /><a href={p.website} target="_blank" rel="noopener noreferrer nofollow">{p.website.replace(/^https?:\/\//, "")}</a></div>}
       </div>
       <div className="map-note mt-3">
@@ -332,10 +341,14 @@ export default function MapPage() {
   const toast = useToast();
   const [query, update] = useQueryState();
   const params = { q: query.q || "", category: query.category || "", hiring: query.hiring || "", kind: query.kind || "" };
+  const radius = RADII.includes(Number(query.radius)) ? Number(query.radius) : 0;
   const { data, error, loading, reload } = useApi<{ count: number; results: MapCompany[] }>("/companies/map/", params);
   const [q, setQ] = useState(params.q);
   const [focus, setFocus] = useState(false);
   const [me, setMe] = useState<LatLng | null>(null);
+  // Where distances are measured from: you (GPS), a searched place, or a chosen city. Kept in the
+  // browser only - your coordinates are never sent to our servers for filtering.
+  const [origin, setOrigin] = useState<Origin | null>(null);
   const [locating, setLocating] = useState(false);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [styleKey, setStyleKey] = useState<MapStyleKey>("streets");
@@ -355,9 +368,13 @@ export default function MapPage() {
   }, [q]);
 
   const companies = useMemo(() => {
-    const list = data?.results || [];
-    return me ? [...list].sort((a, b) => distanceKm(me, a.location) - distanceKm(me, b.location)) : list;
-  }, [data, me]);
+    let list = data?.results || [];
+    if (origin) {
+      const withKm = list.map((c) => [c, companyKm(origin.at, c)] as const);
+      list = withKm.filter(([, km]) => !radius || km <= radius).sort((a, b) => a[1] - b[1]).map(([c]) => c);
+    }
+    return list;
+  }, [data, origin, radius]);
 
   // Real offices (not on InternConnect yet) inside the visible area.
   const placeSeq = useRef(0);
@@ -379,9 +396,13 @@ export default function MapPage() {
   }, [loadPlaces]);
 
   const allPlaces = useMemo(() => {
-    const list = searched ? [...places, searched] : places;
-    return me ? [...list].sort((a, b) => distanceKm(me, a.location) - distanceKm(me, b.location)) : list;
-  }, [places, searched, me]);
+    let list = places;
+    if (origin) {
+      list = list.filter((p) => !radius || distanceKm(origin.at, p.location) <= radius)
+        .sort((a, b) => distanceKm(origin.at, a.location) - distanceKm(origin.at, b.location));
+    }
+    return searched ? [...list, searched] : list;
+  }, [places, searched, origin, radius]);
 
   const selection: Selection = query.company ? { kind: "company", id: companies.find((c) => c.slug === query.company)?.id || "" }
     : query.place ? { kind: "place", id: query.place } : null;
@@ -399,7 +420,13 @@ export default function MapPage() {
 
   const nearMe = async () => {
     setLocating(true);
-    try { setMe(await locateMe()); } catch (e: any) { toast(e.message, "danger"); } finally { setLocating(false); }
+    try { const p = await locateMe(); setMe(p); setOrigin({ label: "you", at: p }); return p; }
+    catch (e: any) { toast(`${e.message} You can search for an area, postcode or city instead.`, "danger"); return null; }
+    finally { setLocating(false); }
+  };
+  const setRadius = async (km: string) => {
+    if (km && !origin && !(await nearMe())) return;
+    update({ radius: km }, false);
   };
 
   // Address / area search result -> temporary pin, selected.
@@ -407,6 +434,7 @@ export default function MapPage() {
     const id = `geo:${r.lat},${r.lng}`;
     setFocus(false);
     setQ("");
+    setOrigin({ label: r.name, at: { lat: r.lat, lng: r.lng } });
     setSearched({ id, name: r.name, kind: "search", category: null, category_slug: null, city_name: r.label, address: r.label, location: { lat: r.lat, lng: r.lng, precise: true } });
     update({ q: "", place: id, company: "" }, false);
   };
@@ -416,7 +444,7 @@ export default function MapPage() {
   if (routing && target) {
     panel = <RoutePanel target={target} me={me} setMe={setMe} onClose={() => setRouting(false)} onRoute={setRoute} />;
   } else if (selCompany) {
-    panel = <CompanyPanel c={selCompany} me={me} onClose={() => select(null)} onRoute={() => setRouting(true)} />;
+    panel = <CompanyPanel c={selCompany} origin={origin} onClose={() => select(null)} onRoute={() => setRouting(true)} />;
   } else if (selPlace?.kind === "search") {
     panel = (
       <div className="map-detail">
@@ -429,7 +457,7 @@ export default function MapPage() {
       </div>
     );
   } else if (selPlace) {
-    panel = <PlacePanel key={selPlace.id} base={selPlace} me={me} onClose={() => select(null)} onRoute={() => setRouting(true)} />;
+    panel = <PlacePanel key={selPlace.id} base={selPlace} origin={origin} onClose={() => select(null)} onRoute={() => setRouting(true)} />;
   }
 
   const listPlaces = allPlaces.filter((p) => p.kind !== "search").slice(0, 60);
@@ -472,9 +500,23 @@ export default function MapPage() {
             <button type="button" className={`btn btn-sm ${params.hiring ? "btn-primary" : "btn-outline-primary"}`} aria-pressed={!!params.hiring} onClick={() => update({ hiring: params.hiring ? "" : "1" })}>
               <i className="bi bi-briefcase me-1" />Hiring now
             </button>
-            <button type="button" className={`btn btn-sm ${me ? "btn-primary" : "btn-outline-primary"}`} onClick={nearMe} disabled={locating}>
+            <button type="button" className={`btn btn-sm ${origin?.label === "you" ? "btn-primary" : "btn-outline-primary"}`} onClick={nearMe} disabled={locating}>
               {locating ? <span className="spinner-border spinner-border-sm me-1" /> : <i className="bi bi-crosshair me-1" />}Near me
             </button>
+          </div>
+          <div className="map-filters d-flex flex-nowrap gap-2 mt-2">
+            <select className="form-select form-select-sm w-auto" value={radius || ""} onChange={(e) => setRadius(e.target.value)} aria-label="Distance">
+              <option value="">Any distance</option>
+              {RADII.map((km) => <option key={km} value={km}>Within {km} km</option>)}
+            </select>
+            <select className="form-select form-select-sm flex-grow-1 flex-shrink-1 min-w-0" value="" aria-label="Search in another city" onChange={(e) => {
+              const c = meta?.cities.find((x) => String(x.id) === e.target.value);
+              if (c) setOrigin({ label: c.name, at: { lat: Number(c.latitude), lng: Number(c.longitude) } });
+            }}>
+              <option value="">{origin && origin.label !== "you" ? `Around ${origin.label}` : "Search in another city…"}</option>
+              {meta?.cities.map((c) => <option key={c.id} value={c.id}>{c.name}, {c.state}</option>)}
+            </select>
+            {origin && <button type="button" className="btn btn-sm btn-ghost" onClick={() => { setOrigin(null); update({ radius: "" }, false); }} aria-label="Clear location"><i className="bi bi-x-lg" /></button>}
           </div>
         </div>
 
@@ -482,16 +524,16 @@ export default function MapPage() {
           <div className="map-list">
             <button type="button" className="map-list-head" onClick={() => setSheetOpen(!sheetOpen)} aria-expanded={sheetOpen}>
               <span className="sheet-grip" aria-hidden="true" />
-              <span>{loading && !data ? "Loading companies…" : `${companies.length} verified on InternConnect${listPlaces.length ? ` · ${listPlaces.length} other offices in view` : ""}`}</span>
+              <span>{loading && !data ? "Loading companies…" : `${companies.length} verified on InternConnect${radius && origin ? ` within ${radius} km ${fromText(origin)}` : origin ? ` · nearest ${fromText(origin)} first` : ""}${listPlaces.length ? ` · ${listPlaces.length} other offices` : ""}`}</span>
             </button>
             {error ? <ErrorState error={error} retry={reload} /> : (
               <div className="map-list-body">
-                {companies.map((c) => <CompanyRow key={c.id} c={c} me={me} onClick={() => select({ kind: "company", id: c.id })} />)}
-                {data && !companies.length && <div className="p-3 small text-muted">No verified companies match these filters yet.</div>}
+                {companies.map((c) => <CompanyRow key={c.id} c={c} origin={origin} onClick={() => select({ kind: "company", id: c.id })} />)}
+                {data && !companies.length && <div className="p-3 small text-muted">No verified companies match these filters yet.{radius ? " Try a larger distance." : ""}</div>}
                 {listPlaces.length > 0 && (
                   <>
                     <div className="map-list-section">Other offices in this area <span>· not on InternConnect yet</span></div>
-                    {listPlaces.map((p) => <PlaceRow key={p.id} p={p} me={me} onClick={() => select({ kind: "place", id: p.id })} />)}
+                    {listPlaces.map((p) => <PlaceRow key={p.id} p={p} origin={origin} onClick={() => select({ kind: "place", id: p.id })} />)}
                   </>
                 )}
                 {!params.hiring && zoom < PLACES_MIN_ZOOM && (
@@ -505,8 +547,9 @@ export default function MapPage() {
       <div className="map-main">
         <ExploreMap
           companies={companies} places={allPlaces} selection={selection} me={me} route={route} styleKey={styleKey} tilt={tilt}
+          circle={origin && radius ? { at: origin.at, km: radius } : null} focus={origin?.at || null}
           onSelect={(s) => select(s)} onViewport={onViewport}
-          fitKey={`${params.q}|${params.category}|${params.hiring}|${params.kind}|${!!data}|${me ? "me" : ""}`}
+          fitKey={`${params.q}|${params.category}|${params.hiring}|${params.kind}|${!!data}|${origin ? `${origin.at.lat},${origin.at.lng}` : ""}|${radius}`}
         />
         <MapControls styleKey={styleKey} setStyleKey={setStyleKey} tilt={tilt} setTilt={setTilt} />
       </div>

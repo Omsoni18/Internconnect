@@ -68,3 +68,23 @@ export function toLocalInput(iso?: string | null) {
 export function fromLocalInput(v: string) {
   return v ? `${v}:00+05:30` : "";
 }
+
+/** Downscale a photo in the browser before upload (keeps uploads small and fast on mobile data). */
+export async function shrinkImage(file: File, maxSide = 2000, quality = 0.85): Promise<Blob> {
+  if (!file.type.startsWith("image/")) return file;
+  try {
+    const bmp = await createImageBitmap(file, { imageOrientation: "from-image" } as any);
+    const scale = Math.min(1, maxSide / Math.max(bmp.width, bmp.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(bmp.width * scale);
+    canvas.height = Math.round(bmp.height * scale);
+    const ctx = canvas.getContext("2d")!;
+    ctx.fillStyle = "#fff";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise<Blob | null>((res) => canvas.toBlob(res, "image/jpeg", quality));
+    return blob && blob.size < file.size ? blob : file;
+  } catch {
+    return file; // the server validates and re-encodes anyway
+  }
+}

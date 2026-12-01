@@ -49,15 +49,15 @@ def validate_document(upload):
     _check(upload, DOCUMENT_MIME_TYPES, settings.MAX_DOCUMENT_SIZE, "Document")
 
 
-def validate_image(upload):
-    _check(upload, IMAGE_MIME_TYPES, settings.MAX_IMAGE_SIZE, "Image")
+def validate_image(upload, max_size=None, max_dim=4000):
+    _check(upload, IMAGE_MIME_TYPES, max_size or settings.MAX_IMAGE_SIZE, "Image")
     pos = upload.tell()
     try:
         upload.seek(0)
         img = Image.open(upload)
         img.verify()
-        if img.width > 4000 or img.height > 4000:
-            raise ValidationError("Image dimensions must be at most 4000x4000 pixels.")
+        if img.width > max_dim or img.height > max_dim:
+            raise ValidationError(f"Image dimensions must be at most {max_dim}x{max_dim} pixels.")
     except (UnidentifiedImageError, OSError):
         raise ValidationError("Uploaded file is not a valid image.")
     finally:
@@ -74,3 +74,27 @@ class RandomFilename:
     def __call__(self, instance, filename):
         ext = os.path.splitext(filename)[1].lower()[:6]
         return f"{self.prefix}/{uuid.uuid4().hex}{ext}"
+
+
+def clean_photo(upload, max_side=2000):
+    """Validate an uploaded photo and re-encode it as a fresh JPEG.
+
+    Re-encoding strips EXIF/GPS metadata (privacy), fixes phone rotation, caps the size
+    and guarantees the stored bytes are a plain image (no polyglot payloads).
+    """
+    import io
+
+    from django.core.files.base import ContentFile
+    from PIL import ImageOps
+
+    validate_image(upload, max_size=settings.MAX_PHOTO_SIZE, max_dim=10000)
+    upload.seek(0)
+    img = ImageOps.exif_transpose(Image.open(upload))
+    if img.mode not in ("RGB", "L"):
+        bg = Image.new("RGB", img.size, (255, 255, 255))
+        bg.paste(img.convert("RGBA"), mask=img.convert("RGBA").split()[-1])
+        img = bg
+    img.thumbnail((max_side, max_side))
+    out = io.BytesIO()
+    img.convert("RGB").save(out, "JPEG", quality=85, optimize=True, progressive=True)
+    return ContentFile(out.getvalue(), name="photo.jpg")

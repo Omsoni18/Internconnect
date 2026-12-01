@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { CheckField, FormError, SelectField, SubmitButton, TextArea, TextField } from "../../components/fields";
 import { internshipPath } from "../../components/InternshipCard";
+import { GalleryManager } from "../../components/Gallery";
 import { PinPicker } from "../../components/MapView";
 import { useToast } from "../../components/toast";
 import { Avatar, Empty, ErrorState, Loading, LogoBox, Pagination, PillTabs, StatCard, StatusBadge } from "../../components/ui";
@@ -167,6 +168,7 @@ export function CompanyProfile() {
           <SubmitButton busy={f.busy} className="btn btn-primary">Save profile</SubmitButton>
         </div>
       </form>
+      <GalleryManager cover={data.cover_image} onCover={(p) => setData(p)} />
       <BranchManager />
     </>
   );
