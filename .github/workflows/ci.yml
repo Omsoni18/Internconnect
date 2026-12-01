@@ -42,6 +42,7 @@ jobs:
         run: python manage.py check --deploy --fail-level WARNING
         env:
           ALLOWED_HOSTS: api.example.com
+          SECURE_SSL_REDIRECT: "True"   # production value; the test step above runs with it off
           SECRET_KEY: ${{ github.run_id }}-a-long-random-secret-for-the-deploy-check-only-xyz
 
   frontend:
