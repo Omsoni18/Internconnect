@@ -1,5 +1,5 @@
-import logging
 """JWT issuing with an httpOnly refresh-token cookie, plus signed email links."""
+import logging
 from urllib.parse import urlencode, urlparse
 
 from django.conf import settings
