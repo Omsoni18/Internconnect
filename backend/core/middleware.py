@@ -29,11 +29,20 @@ class HealthCheckMiddleware:
     """
 
     PATH = "/api/v1/health/"
+    # Liveness only - never touches the database, so uptime pingers and the platform health
+    # check keep the web server awake without waking a scale-to-zero database (Neon free plan).
+    PING = "/api/v1/ping/"
 
     def __init__(self, get_response):
         self.get_response = get_response
 
     def __call__(self, request):
+        if request.path_info == self.PING and request.method in ("GET", "HEAD"):
+            from django.http import JsonResponse
+
+            response = JsonResponse({"status": "ok"})
+            response["Cache-Control"] = "no-store"
+            return response
         if request.path_info == self.PATH and request.method in ("GET", "HEAD"):
             from django.db import connection
             from django.http import JsonResponse

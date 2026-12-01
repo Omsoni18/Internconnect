@@ -295,3 +295,14 @@ class BootstrapCommandTests(BaseTestCase):
             call_command("bootstrap", stdout=StringIO(), stderr=err)
             self.assertIn("too weak", err.getvalue())
         self.assertFalse(User.objects.filter(email="x@y.in").exists())
+
+
+class PingTests(BaseTestCase):
+    def test_ping_never_queries_the_database(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        with CaptureQueriesContext(connection) as q:
+            r = self.client.get("/api/v1/ping/", HTTP_HOST="internconnect-api.onrender.com")
+        self.assertEqual((r.status_code, r.json()), (200, {"status": "ok"}))
+        self.assertEqual(len(q), 0)

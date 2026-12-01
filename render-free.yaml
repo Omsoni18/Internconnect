@@ -20,7 +20,7 @@ services:
     dockerContext: .
     region: singapore
     plan: free
-    healthCheckPath: /api/v1/health/
+    healthCheckPath: /api/v1/ping/
     envVars:
       - key: DATABASE_URL
         fromDatabase: { name: internconnect-db, property: connectionString }
