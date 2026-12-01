@@ -234,6 +234,8 @@ def public_profile(request, slug):
     data["location"] = map_location(cp)
     data["branches"] = [_branch(b) for b in cp.branches.select_related("city")]
     data["review_count"] = cp.reviews.filter(is_visible=True).count()
+    from .reviews import summary
+    data["review_summary"] = summary(cp)
     data.update({
         "average_rating": cp.average_rating,
         "listings": InternshipCardSerializer(
@@ -243,23 +245,6 @@ def public_profile(request, slug):
         "is_owner": bool(user.is_authenticated and cp.user_id == user.pk),
     })
     return Response(data)
-
-
-@api_view(["POST"])
-@permission_classes([IsAuthenticated])
-def submit_review(request, slug):
-    cp = get_object_or_404(CompanyProfile, slug=slug)
-    if not has_role(request.user, "student"):
-        raise ValidationError({"detail": "Only students can review companies."})
-    sp = request.user.student_profile
-    if not Application.objects.filter(student=sp, internship__company=cp).exists():
-        raise ValidationError({"detail": "You can review a company after applying to one of its internships."})
-    if Review.objects.filter(student=sp, company=cp).exists():
-        raise ValidationError({"detail": "You've already reviewed this company."})
-    ser = ReviewSerializer(data=request.data)
-    ser.is_valid(raise_exception=True)
-    ser.save(student=sp, company=cp)
-    return Response(ser.data, status=201)
 
 
 @api_view(["POST"])

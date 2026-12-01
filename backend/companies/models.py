@@ -125,15 +125,43 @@ class CompanyVerification(UUIDModel):
         return f"Verification for {self.company} ({self.status})"
 
 
+RATING = [MinValueValidator(1), MaxValueValidator(5)]
+
+
 class Review(UUIDModel):
-    """A student's review of a company they applied to."""
+    """An InternConnect review of a company, by a student who applied there (one per student per company)."""
+
+    class Association(models.TextChoices):
+        APPLIED = "applied", "Applied"
+        INTERVIEWED = "interviewed", "Interviewed"
+        SELECTED = "selected", "Selected / worked here"
+
+    CATEGORIES = [
+        ("work_environment", "Work environment"),
+        ("internship_experience", "Internship / job experience"),
+        ("mentorship", "Mentorship & guidance"),
+        ("pay_transparency", "Stipend & salary transparency"),
+        ("learning", "Learning opportunities"),
+        ("recruitment", "Recruitment & interview experience"),
+    ]
 
     company = models.ForeignKey(CompanyProfile, on_delete=models.CASCADE, related_name="reviews")
     student = models.ForeignKey("students.StudentProfile", on_delete=models.CASCADE, related_name="reviews")
-    rating = models.PositiveSmallIntegerField(validators=[MinValueValidator(1), MaxValueValidator(5)])
+    rating = models.PositiveSmallIntegerField(validators=RATING)
+    work_environment = models.PositiveSmallIntegerField(null=True, blank=True, validators=RATING)
+    internship_experience = models.PositiveSmallIntegerField(null=True, blank=True, validators=RATING)
+    mentorship = models.PositiveSmallIntegerField(null=True, blank=True, validators=RATING)
+    pay_transparency = models.PositiveSmallIntegerField(null=True, blank=True, validators=RATING)
+    learning = models.PositiveSmallIntegerField(null=True, blank=True, validators=RATING)
+    recruitment = models.PositiveSmallIntegerField(null=True, blank=True, validators=RATING)
     title = models.CharField(max_length=120)
     body = models.TextField(max_length=2000)
-    is_visible = models.BooleanField(default=True)
+    association = models.CharField(max_length=12, choices=Association.choices, default=Association.APPLIED,
+                                   help_text="How far the reviewer got with this company (from their applications)")
+    is_visible = models.BooleanField(default=True, db_index=True)
+    moderation_note = models.CharField(max_length=300, blank=True)
+    helpful_count = models.PositiveIntegerField(default=0)
+    edited_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         ordering = ["-created_at"]
@@ -144,6 +172,48 @@ class Review(UUIDModel):
 
     def __str__(self):
         return f"{self.rating}★ {self.company}"
+
+
+class ReviewResponse(UUIDModel):
+    """The company's public reply to a review (one per review)."""
+
+    review = models.OneToOneField(Review, on_delete=models.CASCADE, related_name="response")
+    body = models.TextField(max_length=1500)
+    author = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="+")
+
+
+class ReviewVote(models.Model):
+    review = models.ForeignKey(Review, on_delete=models.CASCADE, related_name="votes")
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["review", "user"], name="one_helpful_vote")]
+
+
+class ReviewReport(UUIDModel):
+    class Reason(models.TextChoices):
+        FAKE = "fake", "Fake or not a real experience"
+        ABUSIVE = "abusive", "Abusive, hateful or harassing"
+        PERSONAL = "personal", "Shares personal information"
+        SPAM = "spam", "Spam or advertising"
+        OFF_TOPIC = "off_topic", "Not about this company"
+        OTHER = "other", "Something else"
+
+    class Status(models.TextChoices):
+        OPEN = "open", "Open"
+        UPHELD = "upheld", "Upheld (review hidden)"
+        DISMISSED = "dismissed", "Dismissed"
+
+    review = models.ForeignKey(Review, on_delete=models.CASCADE, related_name="reports")
+    reporter = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="review_reports")
+    reason = models.CharField(max_length=12, choices=Reason.choices)
+    details = models.TextField(max_length=1000, blank=True)
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.OPEN, db_index=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        constraints = [models.UniqueConstraint(fields=["review", "reporter"], name="one_report_per_user_review")]
 
 
 class CompanyBranch(UUIDModel):

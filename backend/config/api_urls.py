@@ -5,6 +5,7 @@ from accounts import api as accounts
 from adminpanel import api as admin_api
 from applications import api as applications
 from companies import api as companies
+from companies import reviews as company_reviews
 from core import geo
 from internships import api as internships
 from interviews import api as interviews
@@ -57,6 +58,8 @@ admin_patterns = [
     path("users/<uuid:pk>/toggle/", admin_api.user_toggle),
     path("verifications/", admin_api.verifications),
     path("place-claims/", admin_api.place_claims),
+    path("reviews/", admin_api.reviews),
+    path("reviews/<uuid:pk>/moderate/", admin_api.review_moderate),
     path("place-claims/<uuid:pk>/", admin_api.place_claim_decide),
     path("verifications/<uuid:pk>/", admin_api.verification_detail),
     path("verifications/<uuid:pk>/document/", admin_api.verification_document),
@@ -95,7 +98,11 @@ urlpatterns = [
     path("places/<uuid:pk>/", companies.place_detail),
     path("places/<uuid:pk>/claim/", companies.place_claim),
     path("companies/<slug:slug>/", companies.public_profile),
-    path("companies/<slug:slug>/reviews/", companies.submit_review),
+    path("companies/<slug:slug>/reviews/", company_reviews.company_reviews),
+    path("reviews/<uuid:pk>/", company_reviews.review_detail),
+    path("reviews/<uuid:pk>/helpful/", company_reviews.review_helpful),
+    path("reviews/<uuid:pk>/report/", company_reviews.review_report),
+    path("reviews/<uuid:pk>/response/", company_reviews.review_response),
     path("companies/<slug:slug>/report/", companies.report_company),
     path("interviews/<uuid:pk>/calendar.ics", interviews.ics),
     path("", include(router.urls)),

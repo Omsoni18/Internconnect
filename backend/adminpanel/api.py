@@ -13,7 +13,7 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 
 from applications.models import Application
-from companies.models import CompanyProfile, CompanyVerification, PlaceClaim
+from companies.models import CompanyProfile, CompanyVerification, PlaceClaim, Review, ReviewReport
 from core.audit import audit
 from core.models import AuditLog, Report
 from core.pagination import StandardPagination
@@ -441,3 +441,54 @@ def place_claim_decide(request, pk):
         notify(co.user, "Map claim not approved", f"Your claim for “{place.name}” was not approved. Reason: {notes}",
                link="/map", kind=Notification.Kind.VERIFICATION, sender=request.user)
     return Response(_claim(c))
+
+
+# ------------------------------------------------------------------ review moderation
+
+def _admin_review(r):
+    reports = list(r.reports.select_related("reporter"))
+    return {"id": r.id, "rating": r.rating, "title": r.title, "body": r.body, "is_visible": r.is_visible,
+            "moderation_note": r.moderation_note, "association_label": r.get_association_display(),
+            "created_at": r.created_at, "helpful_count": r.helpful_count,
+            "author": r.student.user.get_full_name(), "author_account": r.student.user.email or r.student.user.phone,
+            "company": {"name": r.company.name, "slug": r.company.slug},
+            "open_reports": sum(1 for x in reports if x.status == "open"),
+            "reports": [{"reason": x.get_reason_display(), "details": x.details, "status": x.status,
+                         "reporter": str(x.reporter), "created_at": x.created_at} for x in reports]}
+
+
+@api_view(["GET"])
+@permission_classes([IsPlatformAdmin])
+def reviews(request):
+    qs = Review.objects.select_related("student__user", "company").order_by("-created_at")
+    f = request.query_params.get("filter", "reported")
+    if f == "reported":
+        qs = qs.filter(reports__status="open").distinct()
+    elif f == "hidden":
+        qs = qs.filter(is_visible=False)
+    if q := (request.query_params.get("q") or "").strip():
+        qs = qs.filter(Q(company__name__icontains=q) | Q(title__icontains=q) | Q(body__icontains=q))
+    return _paginate(request, qs, _admin_review)
+
+
+@api_view(["POST"])
+@permission_classes([IsPlatformAdmin])
+def review_moderate(request, pk):
+    r = get_object_or_404(Review.objects.select_related("student__user", "company"), pk=pk)
+    action, note = request.data.get("action"), (request.data.get("note") or "").strip()[:300]
+    if action not in ("hide", "restore", "dismiss"):
+        raise ValidationError({"action": "Choose hide, restore or dismiss."})
+    if action == "hide":
+        if not note:
+            raise ValidationError({"note": "Give a reason for hiding this review."})
+        r.is_visible, r.moderation_note = False, note
+        r.reports.filter(status="open").update(status=ReviewReport.Status.UPHELD)
+        notify(r.student.user, "Your review was removed",
+               f"Your review of {r.company.name} broke our review guidelines: {note}", link="/notifications",
+               kind=Notification.Kind.SYSTEM, sender=request.user)
+    else:  # restore or dismiss reports: the review stays / comes back
+        r.is_visible, r.moderation_note = True, ""
+        r.reports.filter(status="open").update(status=ReviewReport.Status.DISMISSED)
+    r.save(update_fields=["is_visible", "moderation_note", "updated_at"])
+    audit(request, f"admin.review_{action}", r, note=note)
+    return Response(_admin_review(r))

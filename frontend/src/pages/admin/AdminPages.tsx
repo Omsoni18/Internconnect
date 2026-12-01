@@ -425,3 +425,45 @@ export function AdminClaims() {
     </>
   );
 }
+
+// ------------------------------------------------------------------ review moderation
+
+export function AdminReviews() {
+  useDocumentTitle("Reviews");
+  const toast = useToast();
+  const [query, update] = useQueryState();
+  const filter = query.filter || "reported";
+  const { data, reload } = useApi<Paginated<any>>("/admin/reviews/", { filter, q: query.q, page: query.page });
+  const [notes, setNotes] = useState<Record<string, string>>({});
+  const act = async (id: string, action: string) => {
+    try { await api(`/admin/reviews/${id}/moderate/`, { body: { action, note: notes[id] || "" } }); toast(action === "hide" ? "Review hidden." : "Review is visible."); reload(); }
+    catch (e: any) { toast(e.fields?.note || e.message, "danger"); }
+  };
+  return (
+    <>
+      <h1 className="h3 mb-1">Reviews</h1>
+      <p className="text-muted small">Reviews with 3 open reports are hidden automatically until you decide. Hide reviews that are fake, abusive, share personal data, or aren't about the company; otherwise restore them.</p>
+      <PillTabs items={[{ value: "reported", label: "Reported" }, { value: "hidden", label: "Hidden" }, { value: "all", label: "All" }]} value={filter} onChange={(v) => update({ filter: v })} />
+      {!data ? <Loading /> : data.results.length ? data.results.map((r) => (
+        <div className="card mb-3" key={r.id}><div className="card-body">
+          <div className="d-flex justify-content-between flex-wrap gap-2">
+            <div><b>{r.rating}★ {r.title}</b> <span className="small text-muted">on <Link to={`/companies/${r.company.slug}`}>{r.company.name}</Link> · {r.author} ({r.author_account}) · {r.association_label} · {timeAgo(r.created_at)}</span></div>
+            <span className={`badge text-bg-${r.is_visible ? "success" : "secondary"}`}>{r.is_visible ? "Visible" : "Hidden"}</span>
+          </div>
+          <p className="small text-pre-line my-2">{r.body}</p>
+          {r.moderation_note && <div className="small text-muted mb-2">Note: {r.moderation_note}</div>}
+          {r.reports.length > 0 && (
+            <ul className="small mb-2">{r.reports.map((x: any, i: number) => <li key={i}><b>{x.reason}</b>{x.details && ` – ${x.details}`} <span className="text-muted">({x.reporter}, {x.status})</span></li>)}</ul>
+          )}
+          <div className="d-flex gap-2 flex-wrap">
+            <input className="form-control form-control-sm" style={{ maxWidth: 380 }} placeholder="Reason (required to hide; sent to the author)" value={notes[r.id] || ""} onChange={(e) => setNotes({ ...notes, [r.id]: e.target.value })} aria-label="Moderation note" />
+            {r.is_visible || r.open_reports ? <button className="btn btn-sm btn-outline-danger" onClick={() => act(r.id, "hide")}>Hide</button> : null}
+            {!r.is_visible ? <button className="btn btn-sm btn-success" onClick={() => act(r.id, "restore")}>Restore</button>
+              : r.open_reports > 0 && <button className="btn btn-sm btn-outline-secondary" onClick={() => act(r.id, "dismiss")}>Dismiss reports</button>}
+          </div>
+        </div></div>
+      )) : <div className="card"><Empty icon="star" title="Nothing to moderate" /></div>}
+      {data && <Pagination page={data.page} pages={data.num_pages} onPage={(p) => update({ page: p }, false)} />}
+    </>
+  );
+}

@@ -418,3 +418,27 @@ footer.site h6 { color: #fff; font-weight: 700; }
 .ic-nav .nav-link, .ic-nav .btn { white-space: nowrap; }
 .map-filters > * { flex-shrink: 0; }
 .map-filters .form-select { padding-right: 2rem; }
+
+/* ---------------------------------------------------------------- reviews */
+.star-input { display: inline-flex; gap: 2px; }
+.star-input button { border: 0; background: none; padding: 0 1px; color: var(--ic-grey-500); font-size: 1rem; line-height: 1; }
+.star-input button.on { color: var(--ic-orange); }
+.star-input.lg button { font-size: 1.6rem; }
+.review-avg { font-size: 2.8rem; font-weight: 800; color: var(--ic-navy-900); line-height: 1; }
+.dist-row { display: grid; grid-template-columns: 2.2rem 1fr 2rem; gap: .6rem; align-items: center; width: 100%; border: 0; background: none; padding: .15rem 0; font-size: .85rem; text-align: left; }
+.dist-row i { color: var(--ic-orange); font-size: .7rem; margin-left: 2px; }
+.dist-row:hover .dist-bar span, .dist-row.active .dist-bar span { background: var(--ic-orange); }
+.dist-bar { display: block; height: 8px; border-radius: 4px; background: var(--ic-grey-100); overflow: hidden; }
+.dist-bar span { display: block; height: 100%; background: var(--ic-navy-700); border-radius: 4px; }
+.dist-bar.thin { height: 5px; margin-top: 3px; }
+.review-item { padding: 1rem 1.25rem; border-top: 1px solid var(--ic-grey-200); }
+.review-cats { display: flex; flex-wrap: wrap; gap: .35rem; }
+.review-cats span { font-size: .72rem; padding: .15rem .5rem; border-radius: 999px; background: var(--ic-grey-100); color: var(--ic-muted); }
+.review-cats b { color: var(--ic-ink); margin-left: .2rem; }
+.review-cats i { color: var(--ic-orange); font-size: .6rem; margin-left: 2px; }
+.review-response { margin-top: .75rem; padding: .7rem .9rem; border-left: 3px solid var(--ic-navy-700); background: var(--ic-blue-50); border-radius: 0 10px 10px 0; }
+.assoc { font-size: .72rem; font-weight: 600; padding: .15rem .55rem; border-radius: 999px; white-space: nowrap; }
+.assoc-selected { background: #dcfce7; color: #166534; }
+.assoc-interviewed { background: var(--ic-blue-50); color: var(--ic-navy-700); }
+.assoc-applied { background: var(--ic-grey-100); color: var(--ic-muted); }
+.review-form .star-input:not(.lg) button { font-size: .95rem; }

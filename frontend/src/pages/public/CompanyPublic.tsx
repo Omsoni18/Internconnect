@@ -1,13 +1,10 @@
 import { lazy, Suspense, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { SelectField, TextArea, TextField } from "../../components/fields";
 import InternshipCard from "../../components/InternshipCard";
 import ReportBox from "../../components/ReportBox";
-import { useToast } from "../../components/toast";
+import CompanyReviews from "../../components/Reviews";
 import { Empty, ErrorState, Loading, LogoBox, Stars } from "../../components/ui";
-import { api } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
-import { fmtDate } from "../../lib/format";
 import { useApi, useDocumentTitle } from "../../lib/hooks";
 import { directionsUrl } from "../../lib/maps";
 
@@ -16,9 +13,7 @@ const CompanyPinMap = lazy(() => import("../../components/MapView").then((m) => 
 export default function CompanyPublic() {
   const { slug } = useParams();
   const { user } = useAuth();
-  const toast = useToast();
-  const { data: c, error, loading, reload } = useApi<any>(`/companies/${slug}/`);
-  const [rv, setRv] = useState({ rating: "5", title: "", body: "" });
+  const { data: c, error, loading } = useApi<any>(`/companies/${slug}/`);
   const [tabState, setTab] = useState<"internship" | "job" | null>(null);
   useDocumentTitle(c?.name || "Company");
   if (loading && !c) return <Loading />;
@@ -58,38 +53,7 @@ export default function CompanyPublic() {
             ) : (
               <div className="card mb-4"><Empty icon="briefcase" title={tab === "job" ? "No open jobs right now" : "No open internships right now"} /></div>
             )}
-            <div className="card">
-              <div className="card-header d-flex justify-content-between">Student reviews {c.average_rating != null && <span><Stars value={c.average_rating} /> <span className="small text-muted">{c.average_rating.toFixed(1)}</span></span>}</div>
-              {c.reviews.map((r: any) => (
-                <div className="list-row align-items-start" key={r.id}><div>
-                  <Stars value={r.rating} />
-                  <div className="fw-semibold">{r.title}</div>
-                  <div className="small text-pre-line">{r.body}</div>
-                  <div className="small text-muted mt-1">{r.author} · {fmtDate(r.created_at, { month: "short", year: "numeric" })}</div>
-                </div></div>
-              ))}
-              {!c.reviews.length && <div className="card-body small text-muted">No reviews yet.</div>}
-              {c.can_review && (
-                <div className="card-body border-top">
-                  <h3 className="h6">Share your experience</h3>
-                  <form onSubmit={async (e) => {
-                    e.preventDefault();
-                    try {
-                      await api(`/companies/${slug}/reviews/`, { body: { ...rv, rating: Number(rv.rating) } });
-                      toast("Thanks for your review!");
-                      reload();
-                    } catch (err: any) { toast(err.message, "danger"); }
-                  }}>
-                    <div className="row gx-3">
-                      <div className="col-md-4"><SelectField label="Rating" value={rv.rating} onChange={(v) => setRv({ ...rv, rating: v })} options={[5, 4, 3, 2, 1].map((n) => ({ value: String(n), label: `${n} star${n > 1 ? "s" : ""}` }))} /></div>
-                      <div className="col-md-8"><TextField label="Title" value={rv.title} onChange={(v) => setRv({ ...rv, title: v })} required maxLength={120} /></div>
-                    </div>
-                    <TextArea label="Your experience" value={rv.body} onChange={(v) => setRv({ ...rv, body: v })} required maxLength={2000} />
-                    <button className="btn btn-primary btn-sm" disabled={!rv.title || !rv.body}>Post review</button>
-                  </form>
-                </div>
-              )}
-            </div>
+            <CompanyReviews slug={c.slug} />
           </div>
           <div className="col-lg-4">
             <div className="card mb-3"><div className="card-body d-grid gap-2 small">
