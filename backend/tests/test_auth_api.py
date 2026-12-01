@@ -270,3 +270,28 @@ class LockoutTests(BaseTestCase):
             r = self.client.post(self.url("/auth/login/"), {"email": user.email, "password": self.password})
         self.assertEqual(r.status_code, 429)
         self.assertGreaterEqual(AuditLog.objects.filter(action="auth.login_failed").count(), 3)
+
+
+class BootstrapCommandTests(BaseTestCase):
+    def test_creates_admin_once_from_env(self):
+        import os
+        from io import StringIO
+        from unittest import mock
+
+        from django.core.management import call_command
+
+        env = {"ADMIN_EMAIL": "Owner@InternConnect.in", "ADMIN_PASSWORD": "Str0ng-Admin-Pass!"}
+        with mock.patch.dict(os.environ, env):
+            out = StringIO()
+            call_command("bootstrap", stdout=out)
+            self.assertIn("created admin", out.getvalue())
+            out = StringIO()
+            call_command("bootstrap", stdout=out)
+            self.assertIn("already exists", out.getvalue())
+        u = User.objects.get(email="owner@internconnect.in")
+        self.assertTrue(u.is_superuser and u.check_password("Str0ng-Admin-Pass!"))
+        with mock.patch.dict(os.environ, {"ADMIN_EMAIL": "x@y.in", "ADMIN_PASSWORD": "123"}):
+            err = StringIO()
+            call_command("bootstrap", stdout=StringIO(), stderr=err)
+            self.assertIn("too weak", err.getvalue())
+        self.assertFalse(User.objects.filter(email="x@y.in").exists())

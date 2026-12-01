@@ -2,9 +2,8 @@
 # set "Blueprint Path" to render-free.yaml.
 # Limits of Render's free plan: the API sleeps after 15 idle minutes (~1 min to wake up) and the
 # free database EXPIRES 30 DAYS after creation - upgrade it (or switch to render.yaml) before then.
-# No cron jobs here: run these by hand in the API's Shell when needed:
-#   python manage.py close_expired_internships
-#   python manage.py import_osm_places --all-cities
+# No cron jobs or Shell on the free plan: expired listings are closed on every start,
+# ADMIN_EMAIL/ADMIN_PASSWORD create the first admin, IMPORT_OSM_CITIES=all loads map offices once.
 databases:
   - name: internconnect-db
     databaseName: internconnect
@@ -29,6 +28,12 @@ services:
       - key: ALLOWED_HOSTS
         value: ".onrender.com"
       - key: FRONTEND_URL            # e.g. https://internconnect.vercel.app
+        sync: false
+      - key: ADMIN_EMAIL             # first admin, created on start (free plan has no Shell)
+        sync: false
+      - key: ADMIN_PASSWORD          # remove after the first successful deploy
+        sync: false
+      - key: IMPORT_OSM_CITIES       # "all" to load real offices for the map once
         sync: false
       - key: FRONTEND_ORIGINS        # comma-separated; add your custom domain too
         sync: false
