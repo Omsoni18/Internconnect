@@ -256,7 +256,7 @@ GOOGLE_OAUTH_CLIENT_ID = env("GOOGLE_OAUTH_CLIENT_ID", default="")
 # GeoNames dump folder for the India places import (import_india_places).
 GEONAMES_URL = env("GEONAMES_URL", default="https://download.geonames.org/export/dump/")
 # Several servers may be listed (comma separated): the import falls back to the next one when one is busy.
-OVERPASS_URL = env("OVERPASS_URL", default="https://overpass-api.de/api/interpreter,https://overpass.kumi.systems/api/interpreter,https://overpass.private.coffee/api/interpreter")
+OVERPASS_URL = env("OVERPASS_URL", default="https://overpass.private.coffee/api/interpreter,https://overpass-api.de/api/interpreter,https://overpass.kumi.systems/api/interpreter")
 # Place search (Photon-compatible) and routing (OSRM-compatible; {mode} = car|bike|foot, {coords} = lng,lat;lng,lat).
 # Cloudflare Turnstile bot checks (signup, login after failures, password reset, OTP, reviews).
 TURNSTILE_SITE_KEY = env("TURNSTILE_SITE_KEY", default="")

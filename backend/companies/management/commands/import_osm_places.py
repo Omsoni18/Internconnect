@@ -299,7 +299,11 @@ class Command(BaseCommand):
 
     def fetch(self, box, opts, label="whole city", attempts=None):
         q = urllib.parse.urlencode({"data": overpass_query(box)}).encode()
-        servers = overpass_urls()
+        # Servers that answered before go first; ones that refused us outright (4xx) are dropped.
+        good, dead = self.__dict__.setdefault("good", []), self.__dict__.setdefault("dead", set())
+        servers = [u for u in good if u not in dead] + [u for u in overpass_urls() if u not in good and u not in dead]
+        if not servers:
+            raise CommandError("Every Overpass server refused the request.")
         attempts = attempts or max(1, opts.get("retries", 2) + 1)
         last = None
         for n in range(attempts):
@@ -309,9 +313,16 @@ class Command(BaseCommand):
             req = urllib.request.Request(url, data=q, headers={"User-Agent": f"InternConnect/1.0 (+{settings.FRONTEND_URL})"})
             try:
                 with urllib.request.urlopen(req, timeout=100) as r:
-                    return json.load(r)
+                    data = json.load(r)
+                if url in good:
+                    good.remove(url)
+                good.insert(0, url)
+                return data
             except Exception as exc:  # network errors, 429/504 from a busy Overpass server
                 last = exc
+                code = getattr(exc, "code", None)
+                if isinstance(code, int) and 400 <= code < 500 and code != 429:
+                    dead.add(url)  # e.g. 406: this server won't serve us; don't waste retries on it
                 self.stderr.write(f"{self.current}: {label} via {host}: {type(exc).__name__}: {exc}")
                 self.keep_awake()
                 if n + 1 < attempts:

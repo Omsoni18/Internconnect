@@ -150,6 +150,23 @@ class PlacesTests(BaseTestCase):
                 call_command("import_osm_places", "--all-cities", "--missing-only", "--from-dir", d, stdout=out)
                 self.assertIn("Mumbai: 0 new, 2 updated", out.getvalue())
 
+    def test_refusing_server_is_dropped_and_working_one_preferred(self):
+        import io
+        import urllib.error
+        from unittest import mock
+        calls = []
+
+        def fake_urlopen(req, timeout=None):
+            calls.append(req.full_url)
+            if "a.example" in req.full_url:
+                raise urllib.error.HTTPError(req.full_url, 406, "Not Acceptable", {}, None)
+            return io.BytesIO(json.dumps({"elements": []}).encode())
+
+        with self.settings(OVERPASS_URL="https://a.example/api,https://b.example/api"), \
+                mock.patch("urllib.request.urlopen", side_effect=fake_urlopen), mock.patch("time.sleep"):
+            call_command("import_osm_places", "--all-cities", stdout=StringIO(), stderr=StringIO())
+        self.assertEqual(sum("a.example" in u for u in calls), 1)  # refused once, never asked again
+
     def test_query_uses_bbox_not_around(self):
         from companies.management.commands.import_osm_places import bbox_around, overpass_query
         q = overpass_query(bbox_around(19.07, 72.87, 15000))
