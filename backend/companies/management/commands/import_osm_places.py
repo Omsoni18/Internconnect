@@ -10,6 +10,7 @@ Imported places carry no internships, ratings or reviews: those only exist once 
 company joins InternConnect and is verified.
 """
 import json
+import math
 import os
 import time
 import urllib.parse
@@ -51,12 +52,27 @@ def overpass_urls():
     return [u.strip() for u in settings.OVERPASS_URL.split(",") if u.strip()]
 
 
-def overpass_query(lat, lng, radius_m):
-    around = f"(around:{radius_m},{lat},{lng})"
-    office = "|".join(sorted(OFFICE_TYPES))
-    parts = [f'nwr["office"~"^({office})$"]["name"]{around};']
-    parts += [f'nwr["{k}"="{v}"]["name"]{around};' for k, v in OTHER_TYPES]
-    return f"[out:json][timeout:180];({''.join(parts)});out center tags;"
+def bbox_around(lat, lng, radius_m):
+    """(south, west, north, east) of a square that contains the circle."""
+    lat, lng = float(lat), float(lng)
+    dlat = radius_m / 111_320
+    dlng = radius_m / (111_320 * max(0.2, math.cos(math.radians(lat))))
+    return (round(lat - dlat, 5), round(lng - dlng, 5), round(lat + dlat, 5), round(lng + dlng, 5))
+
+
+def quarters(box):
+    s, w, n, e = box
+    mlat, mlng = round((s + n) / 2, 5), round((w + e) / 2, 5)
+    return [(s, w, mlat, mlng), (s, mlng, mlat, e), (mlat, w, n, mlng), (mlat, mlng, n, e)]
+
+
+def overpass_query(box):
+    """A bounding-box query is far cheaper for Overpass than "around" circles and a regex,
+    so it finishes inside the time limit even for big cities. Office types are filtered
+    in Python by classify()."""
+    s, w, n, e = box
+    parts = ['nwr["office"]["name"];'] + [f'nwr["{k}"="{v}"]["name"];' for k, v in OTHER_TYPES]
+    return f"[out:json][timeout:120][bbox:{s},{w},{n},{e}];({''.join(parts)});out center tags;"
 
 
 def classify(tags):
@@ -166,8 +182,27 @@ class Command(BaseCommand):
         if opts["file"]:
             with open(opts["file"], encoding="utf-8") as fh:
                 return json.load(fh)
-        q = urllib.parse.urlencode({"data": overpass_query(city.latitude, city.longitude,
-                                                           int(opts["radius_km"] * 1000))}).encode()
+        box = bbox_around(city.latitude, city.longitude, int(opts["radius_km"] * 1000))
+        try:
+            return self.fetch(box, opts)
+        except CommandError as whole:
+            # Big cities can be too much for one request on a busy server: try four smaller tiles.
+            self.stderr.write(f"{city.name}: whole-city request failed ({whole}); trying 4 smaller tiles")
+            seen, elements = set(), []
+            for tile in quarters(box):
+                try:
+                    data = self.fetch(tile, opts)
+                except CommandError as exc:
+                    raise CommandError(f"Overpass request for {city.name} failed: {exc}. Try again later or use --file.")
+                for el in data.get("elements", []):
+                    key = (el.get("type"), el.get("id"))
+                    if key not in seen:
+                        seen.add(key)
+                        elements.append(el)
+            return {"elements": elements}
+
+    def fetch(self, box, opts):
+        q = urllib.parse.urlencode({"data": overpass_query(box)}).encode()
         servers = overpass_urls()
         attempts = max(1, opts.get("retries", 2) + 1)
         last = None
@@ -175,13 +210,14 @@ class Command(BaseCommand):
             url = servers[n % len(servers)]
             req = urllib.request.Request(url, data=q, headers={"User-Agent": f"InternConnect/1.0 (+{settings.FRONTEND_URL})"})
             try:
-                with urllib.request.urlopen(req, timeout=240) as r:
+                with urllib.request.urlopen(req, timeout=180) as r:
                     return json.load(r)
             except Exception as exc:  # network errors, 429/504 from a busy Overpass server
                 last = exc
+                self.keep_awake()
                 if n + 1 < attempts:
                     time.sleep(min(60, 15 * (n + 1)))
-        raise CommandError(f"Overpass request for {city.name} failed: {last}. Try again later or use --file.")
+        raise CommandError(f"{type(last).__name__}: {last}")
 
     @transaction.atomic
     def store(self, city, elements, cats):

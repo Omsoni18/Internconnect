@@ -23,6 +23,17 @@ OVERPASS = {"elements": [
 BBOX = "72.7,18.9,73.0,19.3"
 
 
+
+def box_of(query):
+    import re
+    return [float(x) for x in re.search(r"\[bbox:([^\]]+)\]", query).group(1).split(",")]
+
+
+def box_contains(query, city):
+    s, w, n, e = box_of(query)
+    return s <= float(city.latitude) <= n and w <= float(city.longitude) <= e
+
+
 class PlacesTests(BaseTestCase):
     def import_file(self, data):
         with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as fh:
@@ -56,7 +67,7 @@ class PlacesTests(BaseTestCase):
         def fake_urlopen(req, timeout=None):
             body = urllib.parse.parse_qs(req.data.decode())["data"][0]
             calls.append(req.full_url)
-            if f"{float(self.pune.latitude)}" in body or str(self.pune.latitude) in body:
+            if box_contains(body, self.pune):
                 raise OSError("504 Gateway Timeout")
             return io.BytesIO(json.dumps(OVERPASS).encode())
 
@@ -81,6 +92,38 @@ class PlacesTests(BaseTestCase):
         out = StringIO()
         call_command("import_osm_places", "--all-cities", "--missing-only", stdout=out)
         self.assertIn("imported already", out.getvalue())
+
+    def test_big_city_falls_back_to_four_tiles(self):
+        """If the whole-city request times out, four smaller tiles are fetched and merged."""
+        import io
+        import urllib.parse
+        from unittest import mock
+
+        from core.models import City
+        sizes = []
+
+        def fake_urlopen(req, timeout=None):
+            body = urllib.parse.parse_qs(req.data.decode())["data"][0]
+            s, w, n, e = box_of(body)
+            sizes.append(round(n - s, 3))
+            if n - s > 0.2:  # the whole city
+                raise TimeoutError("The read operation timed out")
+            return io.BytesIO(json.dumps(OVERPASS).encode())  # every tile returns the same two places
+
+        with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen), mock.patch("time.sleep"):
+            err = StringIO()
+            call_command("import_osm_places", "--city", "Mumbai", "--retries", "0", stdout=StringIO(), stderr=err)
+        self.assertIn("trying 4 smaller tiles", err.getvalue())
+        self.assertEqual(len(sizes), 5)
+        self.assertEqual(CompanyPlace.objects.count(), 2)  # duplicates across tiles merged
+        self.assertIsNotNone(City.objects.get(pk=self.mumbai.pk).osm_imported_at)
+
+    def test_query_uses_bbox_not_around(self):
+        from companies.management.commands.import_osm_places import bbox_around, overpass_query
+        q = overpass_query(bbox_around(19.07, 72.87, 15000))
+        self.assertIn("[bbox:", q)
+        self.assertNotIn("around", q)
+        self.assertIn('nwr["office"]["name"]', q)
 
     def test_map_api_bbox_and_filters(self):
         self.import_file(OVERPASS)
