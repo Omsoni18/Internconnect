@@ -1,6 +1,7 @@
-# Downloads real offices (OpenStreetMap, via Overpass) for every major city and commits them to
-# backend/data/osm/. Public Overpass servers often don't answer free cloud hosts like Render, so the
-# server imports these files on boot instead of calling Overpass itself (see backend/start.sh).
+# Real offices for the map (OpenStreetMap, ODbL) for every major city, committed to backend/data/osm/.
+# Public Overpass servers don't reliably answer cloud machines (Render or GitHub), so this downloads
+# Geofabrik's India extract, keeps only offices/hospitals/works/hotels with osmium, and cuts out each
+# city. The server imports these files on boot (see backend/start.sh); no network needed there.
 # Run it from the Actions tab ("Run workflow"); it also refreshes the data once a month.
 name: OSM offices
 
@@ -17,7 +18,7 @@ concurrency: osm-offices
 jobs:
   download:
     runs-on: ubuntu-latest
-    timeout-minutes: 300
+    timeout-minutes: 60
     services:
       db:
         image: postgis/postgis:16-3.4
@@ -35,25 +36,27 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: "3.12", cache: pip, cache-dependency-path: backend/requirements.txt }
-      - run: sudo apt-get update && sudo apt-get install -y libmagic1
+      - run: sudo apt-get update && sudo apt-get install -y libmagic1 osmium-tool
       - run: pip install -r backend/requirements.txt
-      - name: Download offices, saving and pushing every few cities
+      - name: Download the India extract and keep only employers
+        run: |
+          curl -sSfL -o /tmp/india.osm.pbf https://download.geofabrik.de/asia/india-latest.osm.pbf
+          ls -lh /tmp/india.osm.pbf
+          osmium tags-filter /tmp/india.osm.pbf nwr/office nwr/amenity=hospital nwr/man_made=works nwr/tourism=hotel \
+            -o /tmp/employers.osm.pbf --overwrite
+          osmium export /tmp/employers.osm.pbf -f geojsonseq --add-unique-id=type_id -o /tmp/employers.geojsonseq --overwrite
+          wc -l /tmp/employers.geojsonseq
+      - name: Cut out every major city
         working-directory: backend
+        run: |
+          python manage.py migrate --noinput   # loads the reference city list
+          python manage.py import_osm_places --all-cities --dump-dir data/osm --from-geojsonseq /tmp/employers.geojsonseq
+      - name: Commit the files
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          python manage.py migrate --noinput   # loads the reference city list
-          # Batches of 8 cities; each batch is committed and pushed right away, so a slow Overpass
-          # server or the job time limit never throws away what was already downloaded.
-          # Cities saved in the last 20 days are skipped, so a re-run continues where it stopped.
-          for batch in $(seq 1 15); do
-            python manage.py import_osm_places --all-cities --dump-dir data/osm --fresh-days 20 \
-              --max-cities 8 --skip-file /tmp/osm-failed.txt --pause 3 --retries 2 | tee /tmp/batch.log || true
-            git add data/osm
-            if ! git diff --cached --quiet; then
-              git commit -q -m "Update OpenStreetMap offices (data/osm, batch $batch)"
-              git pull -q --rebase origin main && git push -q origin HEAD:main
-            fi
-            grep -q "fresh file already" /tmp/batch.log && break
-          done
-          echo "Cities that failed this run:"; cat /tmp/osm-failed.txt 2>/dev/null || echo none
+          git add backend/data/osm
+          if git diff --cached --quiet; then echo "No changes"; exit 0; fi
+          git commit -m "Update OpenStreetMap offices (data/osm)"
+          git pull --rebase origin main
+          git push origin HEAD:main

@@ -167,6 +167,36 @@ class PlacesTests(BaseTestCase):
             call_command("import_osm_places", "--all-cities", stdout=StringIO(), stderr=StringIO())
         self.assertEqual(sum("a.example" in u for u in calls), 1)  # refused once, never asked again
 
+    def test_dump_from_osm_extract(self):
+        """Offices cut out of a Geofabrik extract (osmium export) instead of Overpass."""
+        import gzip
+        import tempfile
+        from unittest import mock
+
+        from companies.management.commands.import_osm_places import city_file
+        feats = [
+            {"type": "Feature", "id": "n11", "geometry": {"type": "Point", "coordinates": [72.84, 19.06]},
+             "properties": {"office": "it", "name": "Bandra Tech"}},
+            {"type": "Feature", "id": "a44", "geometry": {"type": "Polygon", "coordinates": [[[72.85, 19.07], [72.86, 19.07], [72.86, 19.08], [72.85, 19.07]]]},
+             "properties": {"amenity": "hospital", "name": "Area Hospital"}},
+            {"type": "Feature", "id": "n12", "geometry": {"type": "Point", "coordinates": [72.84, 19.06]},
+             "properties": {"office": "it"}},  # no name: skipped
+            {"type": "Feature", "id": "n13", "geometry": {"type": "Point", "coordinates": [73.85, 18.52]},
+             "properties": {"office": "lawyer", "name": "Pune Law"}},
+        ]
+        with tempfile.TemporaryDirectory() as d:
+            src = Path(d) / "india.geojsonseq"
+            src.write_text("".join("\x1e" + json.dumps(f) + "\n" for f in feats))
+            out = StringIO()
+            with mock.patch("urllib.request.urlopen", side_effect=AssertionError("no network")):
+                call_command("import_osm_places", "--all-cities", "--dump-dir", d, "--from-geojsonseq", str(src), stdout=out)
+            self.assertIn("3 named offices", out.getvalue())
+            with gzip.open(city_file(d, self.mumbai), "rt") as fh:
+                els = json.load(fh)["elements"]
+            self.assertEqual({(e["type"], e["id"]) for e in els}, {("node", 11), ("way", 22)})
+            call_command("import_osm_places", "--all-cities", "--from-dir", d, stdout=StringIO())
+            self.assertEqual(CompanyPlace.objects.filter(is_hidden=False).count(), 3)
+
     def test_query_uses_bbox_not_around(self):
         from companies.management.commands.import_osm_places import bbox_around, overpass_query
         q = overpass_query(bbox_around(19.07, 72.87, 15000))

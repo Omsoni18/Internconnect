@@ -45,7 +45,7 @@ Attribution "© OpenStreetMap contributors" is shown on every map and route, as 
 
 ## Office data: why it comes from GitHub Actions
 
-Public Overpass servers often don't answer requests from free cloud hosts (on Render every request timed out, even for small areas). So the **OSM offices** workflow (`.github/workflows/osm-offices.yml`) downloads every major city's offices on a GitHub runner and commits them to `backend/data/osm/` (one `.json.gz` per city plus `manifest.json`). On boot, `start.sh` imports from that folder with `import_osm_places --from-dir data/osm`, which needs no network. When a newer download lands (new `generated_at` in the manifest), every city is refreshed from it once.
+Public Overpass servers don't reliably answer cloud machines (on Render and on GitHub runners requests were refused with 406 or timed out). So the **OSM offices** workflow (`.github/workflows/osm-offices.yml`) downloads Geofabrik's India extract on a GitHub runner, keeps only offices, hospitals, works and hotels with osmium, and cuts out every major city and commits them to `backend/data/osm/` (one `.json.gz` per city plus `manifest.json`). On boot, `start.sh` imports from that folder with `import_osm_places --from-dir data/osm`, which needs no network. When a newer download lands (new `generated_at` in the manifest), every city is refreshed from it once.
 
 - Run it now: GitHub → Actions → **OSM offices** → Run workflow. It also runs on the 1st of each month.
 - Progress on the live server: `GET /api/v1/status/data/` (`office_import_now`, `office_cities_done`, `version`).

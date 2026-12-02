@@ -119,6 +119,44 @@ def city_file(directory, city):
     return Path(directory) / f"{slugify(city.name)}-{slugify(city.state)}.json.gz"
 
 
+def flat_coords(c):
+    if c and isinstance(c[0], (int, float)):
+        yield c
+    else:
+        for part in c or []:
+            yield from flat_coords(part)
+
+
+def elements_from_geojsonseq(path):
+    """osmium's GeoJSON features -> Overpass-style elements ({type, id, lat, lon, tags})."""
+    kinds = {"n": "node", "w": "way", "r": "relation"}
+    out = []
+    with open(path, encoding="utf-8") as fh:
+        for line in fh:
+            line = line.strip().lstrip("\x1e")
+            if not line:
+                continue
+            f = json.loads(line)
+            tags = f.get("properties") or {}
+            if not tags.get("name") or not classify(tags)[0]:
+                continue
+            fid = str(f.get("id") or "")
+            if fid[:1] == "a" and fid[1:].isdigit():  # osmium area id: way*2 or relation*2+1
+                n = int(fid[1:])
+                kind, osm_id = ("relation", n // 2) if n % 2 else ("way", n // 2)
+            elif fid[:1] in kinds and fid[1:].isdigit():
+                kind, osm_id = kinds[fid[0]], int(fid[1:])
+            else:
+                continue
+            pts = list(flat_coords((f.get("geometry") or {}).get("coordinates")))
+            if not pts:
+                continue
+            lon = sum(p[0] for p in pts) / len(pts)
+            lat = sum(p[1] for p in pts) / len(pts)
+            out.append({"type": kind, "id": osm_id, "lat": round(lat, 7), "lon": round(lon, 7), "tags": tags})
+    return out
+
+
 def manifest_stamp(directory):
     try:
         return json.loads((Path(directory) / "manifest.json").read_text())["generated_at"]
@@ -144,6 +182,8 @@ class Command(BaseCommand):
                             help="With --dump-dir: skip cities whose saved file is newer than this many days")
         parser.add_argument("--skip-file", help="With --dump-dir: skip cities listed in this file and add failures to it")
         parser.add_argument("--max-cities", type=int, default=0, help="With --dump-dir: stop after this many cities")
+        parser.add_argument("--from-geojsonseq", help="With --dump-dir: cut the cities out of an `osmium export -f "
+                                                      "geojsonseq --add-unique-id=type_id` file instead of Overpass")
         parser.add_argument("--from-dir", help="Import the saved responses in this folder; no network requests")
 
     def handle(self, *args, **opts):
@@ -242,11 +282,23 @@ class Command(BaseCommand):
         if not cities:
             self.stdout.write("Every city has a fresh file already.")
             return
+        everything = None
+        if opts.get("from_geojsonseq"):
+            everything = elements_from_geojsonseq(opts["from_geojsonseq"])
+            self.stdout.write(f"{len(everything)} named offices/hospitals/works/hotels in the extract")
         saved = failed = 0
         for i, city in enumerate(cities):
-            if i:
+            if i and everything is None:
                 time.sleep(opts["pause"])
             started = time.time()
+            if everything is not None:
+                s_, w_, n_, e_ = bbox_around(city.latitude, city.longitude, int(opts["radius_km"] * 1000))
+                elements = [el for el in everything if s_ <= el["lat"] <= n_ and w_ <= el["lon"] <= e_]
+                with gzip.open(city_file(out, city), "wt", encoding="utf-8") as fh:
+                    json.dump({"elements": elements}, fh, separators=(",", ":"), sort_keys=True)
+                saved += 1
+                self.stdout.write(f"{city.name}: {len(elements)} places saved")
+                continue
             self.current = city.name
             try:
                 data = self.load(city, {**opts, "file": None, "from_dir": None})
