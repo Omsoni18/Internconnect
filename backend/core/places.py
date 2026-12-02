@@ -3,6 +3,7 @@
 Places live in ``core.City`` (curated major cities + the GeoNames gazetteer, see
 ``import_india_places``). Search is a prefix match on an indexed UPPER(name).
 """
+import os
 from django.core.cache import cache
 from django.db.models import Case, F, IntegerField, Value, When
 from django.shortcuts import get_object_or_404
@@ -123,7 +124,9 @@ def data_status(request):
         "offices": CompanyPlace.objects.filter(is_hidden=False).count(),
         "office_cities_done": majors.filter(osm_imported_at__isnull=False).count(),
         "office_cities_total": majors.count(),
+        "office_import_now": notes.get("osm-progress"),
         "office_import_last_error": notes.get("osm-last-error"),
+        "version": (os.environ.get("RENDER_GIT_COMMIT") or "")[:7] or None,
     })
     resp["Cache-Control"] = "no-store"
     return resp

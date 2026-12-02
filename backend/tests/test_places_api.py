@@ -116,6 +116,8 @@ class PlacesTests(BaseTestCase):
         self.assertIn("trying 4 smaller tiles", err.getvalue())
         self.assertEqual(len(sizes), 5)
         self.assertEqual(CompanyPlace.objects.count(), 2)  # duplicates across tiles merged
+        status = self.client.get("/api/v1/status/data/").json()
+        self.assertIn("Run finished: 1 cities imported", status["office_import_now"]["note"])
         self.assertIsNotNone(City.objects.get(pk=self.mumbai.pk).osm_imported_at)
 
     def test_query_uses_bbox_not_around(self):

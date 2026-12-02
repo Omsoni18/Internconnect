@@ -100,6 +100,12 @@ def address_of(tags):
     return ", ".join(p for p in parts if p)[:255]
 
 
+def record_progress(msg):
+    """What the import is doing right now, shown on /api/v1/status/data/."""
+    from core.models import DataImport
+    DataImport.objects.update_or_create(key="osm-progress", defaults={"note": msg[:255]})
+
+
 def record_error(msg):
     from core.models import DataImport
     DataImport.objects.update_or_create(key="osm-last-error", defaults={"note": msg[:255]})
@@ -147,6 +153,7 @@ class Command(BaseCommand):
             if i and not opts["file"]:
                 time.sleep(opts["pause"])
             self.keep_awake()
+            self.current = city.name
             try:
                 data = self.load(city, opts)
             except CommandError as exc:
@@ -162,8 +169,10 @@ class Command(BaseCommand):
             created, updated, hidden = self.store(city, data.get("elements", []), cats)
             City.objects.filter(pk=city.pk).update(osm_imported_at=timezone.now())
             done += 1
+            record_progress(f"{city.name}: done, {created} new offices ({i + 1}/{len(cities)} cities this run)")
             self.stdout.write(self.style.SUCCESS(
                 f"{city.name}: {created} new, {updated} updated, {hidden} no longer on OSM (hidden)"))
+        record_progress(f"Run finished: {done} cities imported, {failed} failed")
         self.stdout.write(f"Imported {done} cities, {failed} failed (re-run with --missing-only to retry).")
 
     def keep_awake(self):
@@ -184,14 +193,15 @@ class Command(BaseCommand):
                 return json.load(fh)
         box = bbox_around(city.latitude, city.longitude, int(opts["radius_km"] * 1000))
         try:
-            return self.fetch(box, opts)
+            # One quick try for the whole city; on failure, smaller tiles (with full retries) instead.
+            return self.fetch(box, opts, attempts=1)
         except CommandError as whole:
             # Big cities can be too much for one request on a busy server: try four smaller tiles.
             self.stderr.write(f"{city.name}: whole-city request failed ({whole}); trying 4 smaller tiles")
             seen, elements = set(), []
-            for tile in quarters(box):
+            for k, tile in enumerate(quarters(box), 1):
                 try:
-                    data = self.fetch(tile, opts)
+                    data = self.fetch(tile, opts, label=f"tile {k}/4")
                 except CommandError as exc:
                     raise CommandError(f"Overpass request for {city.name} failed: {exc}. Try again later or use --file.")
                 for el in data.get("elements", []):
@@ -201,13 +211,15 @@ class Command(BaseCommand):
                         elements.append(el)
             return {"elements": elements}
 
-    def fetch(self, box, opts):
+    def fetch(self, box, opts, label="whole city", attempts=None):
         q = urllib.parse.urlencode({"data": overpass_query(box)}).encode()
         servers = overpass_urls()
-        attempts = max(1, opts.get("retries", 2) + 1)
+        attempts = attempts or max(1, opts.get("retries", 2) + 1)
         last = None
         for n in range(attempts):
             url = servers[n % len(servers)]
+            host = urllib.parse.urlsplit(url).hostname
+            record_progress(f"{self.current}: {label} request {n + 1}/{attempts} to {host}")
             req = urllib.request.Request(url, data=q, headers={"User-Agent": f"InternConnect/1.0 (+{settings.FRONTEND_URL})"})
             try:
                 with urllib.request.urlopen(req, timeout=180) as r:
