@@ -7,26 +7,27 @@ import { api, mediaUrl } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
 import { useApi, useDocumentTitle, useQueryState } from "../../lib/hooks";
 import {
-  directionsUrl, distanceKm, fmtDuration, fmtKm, locateMe, streetViewUrl,
-  type GeoResult, type LatLng, type MapCompany, type MapPlace, type MapStyleKey, type Route, type Selection,
+  directionsUrl, distanceKm, fmtDuration, fmtKm, locateMe,
+  type GeoResult, type LatLng, type MapCompany, type MapPlace, type MapStyleKey, type Route, type Selection, type TravelMode,
 } from "../../lib/maps";
 import { useMeta } from "../../lib/meta";
 
 const WORK_MODE: Record<string, string> = { onsite: "On-site", remote: "Remote", hybrid: "Hybrid" };
-const TRAVEL = [
-  { mode: "car", icon: "car-front", label: "Car", google: false },
-  { mode: "two_wheeler", icon: "scooter", label: "Bike", google: true },
-  { mode: "transit", icon: "bus-front", label: "Transit", google: true },
-  { mode: "bike", icon: "bicycle", label: "Cycle", google: false },
-  { mode: "foot", icon: "person-walking", label: "Walk", google: false },
-] as const;
-const STEP_ICON: Record<string, string> = { bus: "bus-front", metro: "train-lightrail-front", train: "train-front", tram: "train-lightrail-front", ferry: "water", walk: "person-walking", "shared taxi": "taxi-front" };
+// OSRM profiles (open-source routing on OpenStreetMap roads). "Drive" also suits two-wheelers.
+const TRAVEL: { mode: TravelMode; icon: string; label: string }[] = [
+  { mode: "car", icon: "car-front", label: "Drive" },
+  { mode: "bike", icon: "bicycle", label: "Cycle" },
+  { mode: "foot", icon: "person-walking", label: "Walk" },
+];
 const PLACES_MIN_ZOOM = 11;
 
 type Origin = { label: string; at: LatLng };
 const fromText = (o: Origin) => (o.label === "you" ? "from you" : `from ${o.label}`);
-/** Distance from the origin to the company's nearest office (HQ or branch). */
-const companyKm = (o: LatLng, c: MapCompany) => Math.min(distanceKm(o, c.location), ...c.branches.map((b) => distanceKm(o, b.location)));
+/** Distance from the origin to the company's nearest office (HQ or branch): PostGIS's figure from the
+ * server when the list was fetched for this origin, else computed locally. */
+const companyKm = (o: LatLng, c: MapCompany) => c.distance_km ?? Math.min(distanceKm(o, c.location), ...c.branches.map((b) => distanceKm(o, b.location)));
+/** ~100 m precision is plenty for "near me" and keeps the exact position off server logs. */
+const coarse = (p: LatLng) => `${p.lat.toFixed(3)},${p.lng.toFixed(3)}`;
 const RADII = [5, 10, 25, 50, 100];
 
 type Target = { name: string; address?: string; city_name?: string | null; location: MapCompany["location"] };
@@ -59,11 +60,14 @@ function useGeoSearch(q: string, near: LatLng | null) {
   return results;
 }
 
-function MapControls({ styleKey, setStyleKey, tilt, setTilt }: { styleKey: MapStyleKey; setStyleKey: (s: MapStyleKey) => void; tilt: boolean; setTilt: (b: boolean) => void }) {
+function MapControls({ styleKey, setStyleKey, tilt, setTilt, onReset }: {
+  styleKey: MapStyleKey; setStyleKey: (s: MapStyleKey) => void; tilt: boolean; setTilt: (b: boolean) => void; onReset: () => void;
+}) {
   const opts: { key: MapStyleKey; label: string; icon: string }[] = [
-    { key: "streets", label: "Map", icon: "map" },
-    { key: "satellite", label: "Satellite", icon: "globe-asia-australia" },
+    { key: "streets", label: "Standard", icon: "map" },
     { key: "light", label: "Light", icon: "brightness-high" },
+    { key: "dark", label: "Dark", icon: "moon-stars" },
+    { key: "satellite", label: "Satellite", icon: "globe-asia-australia" },
   ];
   return (
     <div className="map-layer-switch" role="group" aria-label="Map type">
@@ -74,6 +78,9 @@ function MapControls({ styleKey, setStyleKey, tilt, setTilt }: { styleKey: MapSt
       ))}
       <button type="button" className={tilt ? "active" : ""} aria-pressed={tilt} onClick={() => setTilt(!tilt)} title="Tilt the map to see 3D buildings">
         <i className="bi bi-badge-3d" /><span>3D</span>
+      </button>
+      <button type="button" onClick={onReset} title="Reset the map view (north up, fit results)">
+        <i className="bi bi-arrows-angle-contract" /><span>Reset</span>
       </button>
     </div>
   );
@@ -116,14 +123,20 @@ function PlaceRow({ p, origin, onClick }: { p: MapPlace; origin: Origin | null; 
 
 // ------------------------------------------------------------------ panels
 
-function ActionBar({ target, onRoute }: { target: Target; onRoute: () => void }) {
+function ActionBar({ target, onRoute, share }: { target: Target; onRoute: () => void; share?: string }) {
+  const toast = useToast();
+  const doShare = async () => {
+    const url = share ? new URL(share, window.location.origin).toString() : window.location.href;
+    try {
+      if (navigator.share) await navigator.share({ title: target.name, url });
+      else { await navigator.clipboard.writeText(url); toast("Link copied"); }
+    } catch { /* share sheet dismissed */ }
+  };
   return (
     <div className="map-actions">
       <button type="button" className="map-action primary" onClick={onRoute}><i className="bi bi-sign-turn-right-fill" /><span>Directions</span></button>
-      <a className="map-action" href={directionsUrl(target)} target="_blank" rel="noopener noreferrer"><i className="bi bi-google" /><span>Google Maps</span></a>
-      {target.location.precise && (
-        <a className="map-action" href={streetViewUrl(target.location)} target="_blank" rel="noopener noreferrer"><i className="bi bi-person-standing" /><span>Street View</span></a>
-      )}
+      <a className="map-action" href={directionsUrl(target)} target="_blank" rel="noopener noreferrer"><i className="bi bi-box-arrow-up-right" /><span>Open in maps</span></a>
+      <button type="button" className="map-action" onClick={doShare}><i className="bi bi-share" /><span>Share</span></button>
     </div>
   );
 }
@@ -143,7 +156,7 @@ function CompanyPanel({ c, origin, onClose, onRoute }: { c: MapCompany; origin: 
         </div>
         <button type="button" className="btn btn-ghost btn-icon" onClick={onClose} aria-label="Close"><i className="bi bi-x-lg" /></button>
       </div>
-      <ActionBar target={c} onRoute={onRoute} />
+      <ActionBar target={c} onRoute={onRoute} share={`/map?company=${c.slug}`} />
       {c.photos.length > 0 && (
         <div className="map-photos" aria-label="Photos">{c.photos.map((u, i) => <img key={i} src={mediaUrl(u)} alt="" loading="lazy" />)}</div>
       )}
@@ -230,7 +243,6 @@ function PlacePanel({ base, origin, onClose, onRoute }: { base: MapPlace; origin
 }
 
 function stepIcon(type: string, mod: string) {
-  if (STEP_ICON[type]) return STEP_ICON[type];
   if (type === "depart") return "record-circle";
   if (type === "arrive") return "geo-alt-fill";
   if (type.includes("roundabout") || type === "rotary") return "arrow-repeat";
@@ -244,8 +256,8 @@ function RoutePanel({ target, me, setMe, onClose, onRoute }: {
   target: Target; me: LatLng | null; setMe: (p: LatLng) => void; onClose: () => void; onRoute: (r: Route | null) => void;
 }) {
   const toast = useToast();
-  const { config } = useMeta();
-  const [mode, setMode] = useState<Route["mode"]>("car");
+  const [mode, setMode] = useState<TravelMode>("car");
+  const [pick, setPick] = useState(0);
   const [origin, setOrigin] = useState<{ label: string; at: LatLng } | null>(me ? { label: "Your location", at: me } : null);
   const [q, setQ] = useState("");
   const results = useGeoSearch(q, me);
@@ -259,13 +271,20 @@ function RoutePanel({ target, me, setMe, onClose, onRoute }: {
     setBusy(true);
     setErr("");
     api<Route>("/geo/route/", { params: { from: `${origin.at.lat},${origin.at.lng}`, to: `${target.location.lat},${target.location.lng}`, mode } })
-      .then((r) => { if (live) { setRoute(r); onRoute(r); } })
+      .then((r) => { if (live) { setRoute(r); setPick(0); onRoute(r); } })
       .catch((e) => { if (live) { setRoute(null); onRoute(null); setErr(e.message); } })
       .finally(() => { if (live) setBusy(false); });
     return () => { live = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [origin, mode, target]);
   useEffect(() => () => onRoute(null), []); // eslint-disable-line react-hooks/exhaustive-deps
+  // The best route and its alternatives; the chosen one is drawn on top, the others faded.
+  const options = route ? [route, ...(route.alternatives || [])] : [];
+  const chosen = options[pick] || null;
+  const choose = (i: number) => {
+    setPick(i);
+    if (route) onRoute({ ...options[i], alternatives: options.filter((_, j) => j !== i) });
+  };
 
   const useMyLocation = async () => {
     try { const p = await locateMe(); setMe(p); setOrigin({ label: "Your location", at: p }); }
@@ -303,7 +322,7 @@ function RoutePanel({ target, me, setMe, onClose, onRoute }: {
       <div className="route-from"><i className="bi bi-geo-alt-fill text-danger" /><span className="route-from-value static text-truncate">{target.name}</span></div>
 
       <div className="route-modes" role="tablist">
-        {TRAVEL.filter((t) => !t.google || config?.google_routes).map((t) => (
+        {TRAVEL.map((t) => (
           <button key={t.mode} type="button" role="tab" aria-selected={mode === t.mode} className={mode === t.mode ? "active" : ""} onClick={() => setMode(t.mode)}>
             <i className={`bi bi-${t.icon}`} /><span>{t.label}</span>
           </button>
@@ -312,30 +331,37 @@ function RoutePanel({ target, me, setMe, onClose, onRoute }: {
 
       {busy && <div className="small text-muted py-3"><span className="spinner-border spinner-border-sm me-2" />Finding the best route…</div>}
       {err && !busy && <div className="alert alert-warning small mt-2">{err}</div>}
-      {route && !busy && (
+      {chosen && !busy && (
         <>
+          {options.length > 1 && (
+            <div className="route-options" role="radiogroup" aria-label="Routes">
+              {options.map((r, i) => (
+                <button key={i} type="button" role="radio" aria-checked={pick === i} className={pick === i ? "active" : ""} onClick={() => choose(i)}>
+                  <b>{fmtDuration(r.duration_s)}</b><span>{fmtKm(r.distance_m / 1000)}{r.summary ? ` · via ${r.summary.split(",")[0]}` : ""}</span>
+                  {i === 0 && <small>Fastest</small>}
+                </button>
+              ))}
+            </div>
+          )}
           <div className="route-summary">
-            <div><b className={`fs-5 ${route.traffic_delay_s && route.traffic_delay_s > 300 ? "text-warning" : "text-success"}`}>{fmtDuration(route.duration_s)}</b> <span className="text-muted">({fmtKm(route.distance_m / 1000)})</span></div>
+            <div><b className="fs-5 text-success">{fmtDuration(chosen.duration_s)}</b> <span className="text-muted">({fmtKm(chosen.distance_m / 1000)})</span></div>
             <div className="small text-muted">
-              {route.live_traffic
-                ? route.traffic_delay_s && route.traffic_delay_s >= 60 ? `Includes ${fmtDuration(route.traffic_delay_s)} of traffic right now` : "Light traffic right now"
-                : mode === "car" ? "Without live traffic"
-                : mode === "transit" ? "Scheduled times; check before you leave" : "Using paths suited to this mode"}
+              {mode === "car" ? "Typical travel time without live traffic" : "Using paths suited to this mode"}
             </div>
           </div>
           <a className="btn btn-primary w-100 mb-3" href={directionsUrl(target, { mode, origin: origin?.at })} target="_blank" rel="noopener noreferrer">
-            <i className="bi bi-cursor-fill me-1" />Start navigation in Google Maps
+            <i className="bi bi-cursor-fill me-1" />Start navigation in your maps app
           </a>
           <ol className="route-steps">
-            {route.steps.map((s, i) => (
+            {chosen.steps.map((s, i) => (
               <li key={i}>
-                <i className={`bi bi-${stepIcon(s.type, s.modifier)}`} style={s.line_color ? { color: s.line_color } : undefined} />
-                <span className="flex-grow-1">{s.instruction}{s.departure_time && <small className="d-block text-muted">Departs {s.departure_time}</small>}</span>
+                <i className={`bi bi-${stepIcon(s.type, s.modifier)}`} />
+                <span className="flex-grow-1">{s.instruction}</span>
                 {s.distance_m > 0 && <small className="text-muted text-nowrap">{fmtKm(s.distance_m / 1000)}</small>}
               </li>
             ))}
           </ol>
-          <div className="small text-muted">{route.attribution || "Routes © OpenStreetMap contributors · OSRM"}</div>
+          <div className="small text-muted">Routes © OpenStreetMap contributors · OSRM</div>
         </>
       )}
       {!origin && <p className="small text-muted mt-3">Choose where you're starting from to see the route, travel time and turn-by-turn directions.</p>}
@@ -352,17 +378,19 @@ export default function MapPage() {
   const [query, update] = useQueryState();
   const params = { q: query.q || "", category: query.category || "", hiring: query.hiring || "", kind: query.kind || "" };
   const radius = RADII.includes(Number(query.radius)) ? Number(query.radius) : 0;
-  const { data, error, loading, reload } = useApi<{ count: number; results: MapCompany[] }>("/companies/map/", params);
+  // Where distances are measured from: you (GPS), a searched place, or a chosen city. Sent to the
+  // API rounded to ~100 m so PostGIS can filter by radius and sort nearest-first.
+  const [origin, setOrigin] = useState<Origin | null>(null);
+  const geo = origin ? { near: coarse(origin.at), radius_km: radius ? String(radius) : "" } : {};
+  const { data, error, loading, reload } = useApi<{ count: number; results: MapCompany[]; truncated: boolean }>("/companies/map/", { ...params, ...geo });
   const [q, setQ] = useState(params.q);
   const [focus, setFocus] = useState(false);
   const [me, setMe] = useState<LatLng | null>(null);
-  // Where distances are measured from: you (GPS), a searched place, or a chosen city. Kept in the
-  // browser only - your coordinates are never sent to our servers for filtering.
-  const [origin, setOrigin] = useState<Origin | null>(null);
   const [locating, setLocating] = useState(false);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [styleKey, setStyleKey] = useState<MapStyleKey>("streets");
   const [tilt, setTilt] = useState(false);
+  const [resetN, setResetN] = useState(0);
   const [places, setPlaces] = useState<MapPlace[]>([]);
   const [zoom, setZoom] = useState(4);
   const [routing, setRouting] = useState(false);
@@ -377,14 +405,8 @@ export default function MapPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [q]);
 
-  const companies = useMemo(() => {
-    let list = data?.results || [];
-    if (origin) {
-      const withKm = list.map((c) => [c, companyKm(origin.at, c)] as const);
-      list = withKm.filter(([, km]) => !radius || km <= radius).sort((a, b) => a[1] - b[1]).map(([c]) => c);
-    }
-    return list;
-  }, [data, origin, radius]);
+  // Filtered (radius) and ordered (nearest first) by the server.
+  const companies = useMemo(() => data?.results || [], [data]);
 
   // Real offices (not on InternConnect yet) inside the visible area.
   const placeSeq = useRef(0);
@@ -392,10 +414,10 @@ export default function MapPage() {
     const id = ++placeSeq.current;
     if (!bbox || z < PLACES_MIN_ZOOM || params.hiring || params.kind) { setPlaces([]); return; }
     try {
-      const r = await api<{ results: MapPlace[] }>("/places/map/", { params: { bbox: bbox.map((n) => n.toFixed(4)).join(","), q: params.q, category: params.category } });
+      const r = await api<{ results: MapPlace[] }>("/places/map/", { params: { bbox: bbox.map((n) => n.toFixed(4)).join(","), q: params.q, category: params.category, ...(radius > 50 ? { near: geo.near } : geo) } });
       if (id === placeSeq.current) setPlaces(r.results);
     } catch { if (id === placeSeq.current) setPlaces([]); }
-  }, [params.q, params.category, params.hiring, params.kind]);
+  }, [params.q, params.category, params.hiring, params.kind, geo.near, geo.radius_km]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { loadPlaces(viewport.current, zoom); }, [loadPlaces]); // eslint-disable-line react-hooks/exhaustive-deps
   const vpTimer = useRef<number | undefined>(undefined);
   const onViewport = useCallback((bbox: [number, number, number, number], z: number) => {
@@ -405,14 +427,7 @@ export default function MapPage() {
     vpTimer.current = window.setTimeout(() => loadPlaces(bbox, z), 300);
   }, [loadPlaces]);
 
-  const allPlaces = useMemo(() => {
-    let list = places;
-    if (origin) {
-      list = list.filter((p) => !radius || distanceKm(origin.at, p.location) <= radius)
-        .sort((a, b) => distanceKm(origin.at, a.location) - distanceKm(origin.at, b.location));
-    }
-    return searched ? [...list, searched] : list;
-  }, [places, searched, origin, radius]);
+  const allPlaces = useMemo(() => (searched ? [...places, searched] : places), [places, searched]);
 
   const selection: Selection = query.company ? { kind: "company", id: companies.find((c) => c.slug === query.company)?.id || "" }
     : query.place ? { kind: "place", id: query.place } : null;
@@ -540,6 +555,7 @@ export default function MapPage() {
               <div className="map-list-body">
                 {companies.map((c) => <CompanyRow key={c.id} c={c} origin={origin} onClick={() => select({ kind: "company", id: c.id })} />)}
                 {data && !companies.length && <div className="p-3 small text-muted">No verified companies match these filters yet.{radius ? " Try a larger distance." : ""}</div>}
+                {data?.truncated && <div className="p-3 small text-muted"><i className="bi bi-zoom-in me-1" />Showing the first {companies.length}. Pick a city or distance to narrow down.</div>}
                 {listPlaces.length > 0 && (
                   <>
                     <div className="map-list-section">Other offices in this area <span>· not on InternConnect yet</span></div>
@@ -559,9 +575,14 @@ export default function MapPage() {
           companies={companies} places={allPlaces} selection={selection} me={me} route={route} styleKey={styleKey} tilt={tilt}
           circle={origin && radius ? { at: origin.at, km: radius } : null} focus={origin?.at || null}
           onSelect={(s) => select(s)} onViewport={onViewport}
-          fitKey={`${params.q}|${params.category}|${params.hiring}|${params.kind}|${!!data}|${origin ? `${origin.at.lat},${origin.at.lng}` : ""}|${radius}`}
+          fitKey={`${params.q}|${params.category}|${params.hiring}|${params.kind}|${!!data}|${origin ? `${origin.at.lat},${origin.at.lng}` : ""}|${radius}|${resetN}`}
         />
-        <MapControls styleKey={styleKey} setStyleKey={setStyleKey} tilt={tilt} setTilt={setTilt} />
+        <MapControls styleKey={styleKey} setStyleKey={setStyleKey} tilt={tilt} setTilt={setTilt} onReset={() => { setTilt(false); setResetN((n) => n + 1); }} />
+        {!panel && (
+          <button type="button" className="map-view-toggle" onClick={() => setSheetOpen(!sheetOpen)} aria-pressed={sheetOpen}>
+            <i className={`bi bi-${sheetOpen ? "map" : "list-ul"} me-1`} />{sheetOpen ? "Map view" : "List view"}
+          </button>
+        )}
       </div>
     </div>
   );

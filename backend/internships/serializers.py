@@ -66,24 +66,42 @@ class InternshipCardSerializer(serializers.ModelSerializer):
         model = Internship
         fields = ["id", "kind", "kind_label", "type_label", "salary_min", "salary_max", "branch_name", "slug", "title", "company", "category", "city", "branch", "location", "work_mode", "internship_type",
                   "is_paid", "stipend_min", "stipend_max", "stipend", "duration_months", "experience", "deadline",
-                  "days_left", "published_at", "distance_km"]
+                  "days_left", "published_at", "distance_km", "department", "openings", "qualification"]
 
     def get_distance_km(self, obj):
         d = getattr(obj, "distance_km", None)
         return round(d, 1) if d is not None else None
 
 
+def office_json(b):
+    return {"id": str(b.id), "name": b.name, "address": b.address, "city_name": str(b.city),
+            "location": {"lat": float(b.latitude), "lng": float(b.longitude), "precise": True}}
+
+
 class InternshipDetailSerializer(InternshipCardSerializer):
     skills = SkillNamesField(read_only=True)
     perks_list = serializers.ListField(read_only=True)
     is_live = serializers.BooleanField(read_only=True)
+    offices = serializers.SerializerMethodField()
+    location_ids = serializers.SerializerMethodField()
+    status_label = serializers.CharField(source="get_status_display", read_only=True)
+    experience_label = serializers.CharField(source="get_experience_display", read_only=True)
+    qualification_label = serializers.CharField(source="get_qualification_display", read_only=True)
 
     class Meta(InternshipCardSerializer.Meta):
         fields = InternshipCardSerializer.Meta.fields + [
             "description", "responsibilities", "requirements", "perks", "perks_list", "skills", "address",
-            "openings", "qualification", "start_date", "status", "moderation", "moderation_note", "views_count",
-            "is_live", "created_at",
+            "start_date", "status", "status_label", "moderation", "moderation_note", "views_count",
+            "is_live", "created_at", "learning_outcomes", "working_hours", "questions", "show_recruiter",
+            "offices", "location_ids", "experience_label", "qualification_label",
         ]
+
+    def get_offices(self, obj):
+        """Every office this role can be based at (applicants choose when there are several)."""
+        return [office_json(b) for b in obj.office_choices()]
+
+    def get_location_ids(self, obj):
+        return [str(pk) for pk in obj.locations.values_list("pk", flat=True)]
 
 
 class InternshipWriteSerializer(serializers.ModelSerializer):
@@ -92,13 +110,24 @@ class InternshipWriteSerializer(serializers.ModelSerializer):
     category = serializers.PrimaryKeyRelatedField(queryset=Category.objects.filter(is_active=True))
     city = serializers.PrimaryKeyRelatedField(queryset=City.objects.all(), allow_null=True, required=False)
     branch = serializers.PrimaryKeyRelatedField(queryset=CompanyBranch.objects.all(), allow_null=True, required=False)
+    locations = serializers.PrimaryKeyRelatedField(queryset=CompanyBranch.objects.all(), many=True, required=False)
     skills = SkillNamesField()
+    questions = serializers.ListField(child=serializers.CharField(max_length=300, allow_blank=True), max_length=5,
+                                      required=False)
 
     class Meta:
         model = Internship
-        fields = ["kind", "branch", "salary_min", "salary_max", "title", "category", "description", "responsibilities", "requirements", "perks", "skills",
+        fields = ["kind", "branch", "locations", "salary_min", "salary_max", "title", "department", "category", "description",
+                  "responsibilities", "requirements", "perks", "learning_outcomes", "working_hours", "questions",
+                  "show_recruiter", "skills",
                   "work_mode", "city", "address", "internship_type", "is_paid", "stipend_min", "stipend_max",
                   "duration_months", "openings", "qualification", "experience", "start_date", "deadline"]
+
+    def validate_locations(self, value):
+        company = self.context.get("company")
+        if any(company is None or b.company_id != company.pk for b in value):
+            raise serializers.ValidationError("Choose your own offices.")
+        return value
 
     def validate_deadline(self, value):
         if value < timezone.localdate() and (self.instance is None or value != self.instance.deadline):
@@ -119,7 +148,9 @@ class InternshipWriteSerializer(serializers.ModelSerializer):
             attrs["city"] = branch.city  # the office decides the city
             if not attrs.get("address"):
                 attrs["address"] = branch.address
-        data = {k: v for k, v in attrs.items() if k != "skills"}
+        if attrs.get("work_mode") == Internship.WorkMode.REMOTE:
+            attrs["locations"] = []  # remote roles have no office to choose
+        data = {k: v for k, v in attrs.items() if k not in ("skills", "locations")}
         obj = copy.copy(self.instance) if self.instance is not None else Internship()
         for k, v in data.items():
             setattr(obj, k, v)
@@ -131,7 +162,7 @@ class InternshipWriteSerializer(serializers.ModelSerializer):
         except DjangoValidationError as exc:
             raise serializers.ValidationError(exc.message_dict)
         # clean() normalises pay fields per kind; copy them back.
-        for f in ("is_paid", "stipend_min", "stipend_max", "salary_min", "salary_max", "duration_months"):
+        for f in ("is_paid", "stipend_min", "stipend_max", "salary_min", "salary_max", "duration_months", "questions"):
             attrs[f] = getattr(obj, f)
         if not obj.is_paid:
             attrs["stipend_min"] = attrs["stipend_max"] = 0
@@ -144,13 +175,18 @@ class InternshipWriteSerializer(serializers.ModelSerializer):
 
     def create(self, validated):
         names = validated.pop("skills", [])
+        locations = validated.pop("locations", [])
         obj = Internship.objects.create(**validated)
+        obj.locations.set(locations)
         self._skills(obj, names)
         return obj
 
     def update(self, instance, validated):
         names = validated.pop("skills", None)
+        locations = validated.pop("locations", None)
         obj = super().update(instance, validated)
+        if locations is not None:
+            obj.locations.set(locations)
         self._skills(obj, names)
         return obj
 

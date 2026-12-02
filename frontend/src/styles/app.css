@@ -419,6 +419,8 @@ footer.site h6 { color: #fff; font-weight: 700; }
   .map-layer-switch button span { display: none; }
   .map-layer-switch button + button { border-left: 0; border-top: 1px solid var(--ic-grey-200); }
   .has-selection .map-layer-switch, .sheet-open .map-layer-switch { display: none; }
+  .map-view-toggle { display: inline-flex; }
+  .sheet-open .map-list { max-height: calc(100% - 150px); }
   .map-main .maplibregl-ctrl-bottom-right { margin-bottom: 56px; }
   .has-selection .maplibregl-ctrl-bottom-right, .has-selection .maplibregl-ctrl-bottom-left { display: none; }
 }
@@ -499,3 +501,22 @@ footer.site h6 { color: #fff; font-weight: 700; }
 }
 img, video, iframe { max-width: 100%; }
 .table-responsive { -webkit-overflow-scrolling: touch; }
+
+/* ---------------------------------------------------------------- map: list/map toggle, route choices */
+.map-view-toggle { display: none; position: absolute; left: 50%; transform: translateX(-50%); bottom: 64px; z-index: 4; align-items: center;
+  border: 0; border-radius: 999px; padding: .5rem 1rem; background: var(--ic-navy-900); color: #fff; font-weight: 600; font-size: .88rem;
+  box-shadow: 0 8px 20px -8px rgba(7, 19, 40, .6); }
+.sheet-open .map-view-toggle { bottom: auto; top: 160px; }
+.route-options { display: grid; gap: .4rem; margin: .75rem 0; }
+.route-options button { display: flex; align-items: center; gap: .6rem; text-align: left; border: 1px solid var(--ic-grey-200); background: #fff;
+  border-radius: 10px; padding: .5rem .7rem; font-size: .85rem; }
+.route-options button span { color: var(--ic-muted); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.route-options button small { color: var(--ic-success); font-weight: 600; }
+.route-options button.active { border-color: var(--ic-navy-700); background: var(--ic-blue-50); }
+@media (max-width: 991.98px) { .map-view-toggle { display: inline-flex; } .has-selection .map-view-toggle { display: none; } }
+/* ---------------------------------------------------------------- company page tabs */
+.company-tabs { display: flex; overflow-x: auto; scrollbar-width: none; gap: .25rem; padding: .4rem; }
+.company-tabs::-webkit-scrollbar { display: none; }
+.company-tabs button { border: 0; background: transparent; padding: .55rem .9rem; border-radius: 10px; font-weight: 600; font-size: .9rem; color: var(--ic-muted); white-space: nowrap; }
+.company-tabs button:hover { background: var(--ic-grey-100); }
+.company-tabs button.active { background: var(--ic-navy-900); color: #fff; }

@@ -32,6 +32,9 @@ class Application(UUIDModel):
     resume = models.ForeignKey("students.Resume", on_delete=models.PROTECT, related_name="applications")
     cover_letter = models.TextField(max_length=3000, blank=True)
     availability = models.CharField(max_length=200, blank=True, help_text="When can you join?")
+    branch = models.ForeignKey("companies.CompanyBranch", on_delete=models.SET_NULL, null=True, blank=True,
+                               related_name="applications", help_text="Office the student chose (multi-office roles)")
+    answers = models.JSONField(default=list, blank=True, help_text="Answers to the listing's screening questions")
     status = models.CharField(max_length=12, choices=Status.choices, default=Status.APPLIED, db_index=True)
     company_notes = models.TextField(blank=True, help_text="Private to the company")
     status_changed_at = models.DateTimeField(auto_now_add=True)

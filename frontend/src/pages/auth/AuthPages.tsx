@@ -1,3 +1,4 @@
+import Turnstile from "../../components/Turnstile";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import { FormError, SubmitButton, TextField } from "../../components/fields";
@@ -69,6 +70,9 @@ export function Login() {
   const [sp] = useSearchParams();
   const f = useForm({ email: "", password: "" });
   const [unverified, setUnverified] = useState<string | null>(null);
+  const [captcha, setCaptcha] = useState(false);
+  const [ts, setTs] = useState<string | null>(null);
+  const [tsKey, setTsKey] = useState(0);
   const toast = useToast();
   if (ready && user) return <Navigate to={homeFor(user)} replace />;
   return (
@@ -80,9 +84,12 @@ export function Login() {
         e.preventDefault();
         setUnverified(null);
         try {
-          finish(await f.submit((v) => api("/auth/login/", { body: v })));
+          finish(await f.submit((v) => api("/auth/login/", { body: { ...v, turnstile_token: ts } })));
         } catch (err) {
           if (err instanceof ApiError && err.data?.code === "email_not_verified") setUnverified(err.data.email);
+          // After repeated failures the server asks for a bot check before trying again.
+          if (err instanceof ApiError && (err.data?.code === "turnstile_required" || err.status === 401)) setCaptcha(true);
+          setTsKey((k) => k + 1);
         }
       }}>
         <FormError text={f.formError} />
@@ -98,6 +105,7 @@ export function Login() {
         <TextField label="Email" type="email" autoComplete="email" value={f.values.email} onChange={(v) => f.set("email", v)} error={f.errors.email} required />
         <TextField label="Password" type="password" autoComplete="current-password" value={f.values.password} onChange={(v) => f.set("password", v)} error={f.errors.password} required />
         <div className="text-end mb-3"><Link className="small" to="/forgot-password">Forgot password?</Link></div>
+        <Turnstile action="login" onToken={setTs} resetKey={tsKey} show={captcha} />
         <SubmitButton busy={f.busy} className="btn btn-accent w-100 btn-lg">Sign in</SubmitButton>
       </form>
     </AuthLayout>
@@ -127,6 +135,8 @@ export function Signup() {
   const finish = useFinishLogin();
   const nav = useNavigate();
   const f = useForm({ role: sp.get("role") === "company" ? "company" : "student", full_name: "", company_name: "", email: "", password: "" });
+  const [ts, setTs] = useState<string | null>(null);
+  const [tsKey, setTsKey] = useState(0);
   if (ready && user) return <Navigate to={homeFor(user)} replace />;
   return (
     <AuthLayout aside="Join students and employers across India.">
@@ -136,10 +146,10 @@ export function Signup() {
       <form noValidate onSubmit={async (e) => {
         e.preventDefault();
         try {
-          const r = await f.submit((v) => api("/auth/register/", { body: v }));
+          const r = await f.submit((v) => api("/auth/register/", { body: { ...v, turnstile_token: ts } }));
           if (r.access) finish(r);
           else nav(`/check-email?email=${encodeURIComponent(r.email)}`);
-        } catch { /* errors shown inline */ }
+        } catch { setTsKey((k) => k + 1); /* errors shown inline */ }
       }}>
         <FormError text={f.formError} />
         <RolePicker value={f.values.role} onChange={(v) => f.set("role", v)} />
@@ -150,6 +160,7 @@ export function Signup() {
         <TextField label="Email" type="email" autoComplete="email" value={f.values.email} onChange={(v) => f.set("email", v)} error={f.errors.email} required />
         <TextField label="Password" type="password" autoComplete="new-password" value={f.values.password} onChange={(v) => f.set("password", v)} error={f.errors.password} required help="At least 8 characters. Avoid common or all-number passwords." />
         <p className="small text-muted">By creating an account you agree to our <Link to="/terms">Terms</Link> and <Link to="/privacy">Privacy policy</Link>.</p>
+        <Turnstile action="signup" onToken={setTs} resetKey={tsKey} />
         <SubmitButton busy={f.busy} className="btn btn-accent w-100 btn-lg">Create account</SubmitButton>
       </form>
     </AuthLayout>
@@ -209,6 +220,8 @@ export function ForgotPassword() {
   useDocumentTitle("Reset password");
   const f = useForm({ email: "" });
   const [sent, setSent] = useState("");
+  const [ts, setTs] = useState<string | null>(null);
+  const [tsKey, setTsKey] = useState(0);
   return (
     <AuthLayout>
       <h1 className="h3 mb-1">Reset your password</h1>
@@ -216,10 +229,11 @@ export function ForgotPassword() {
       {sent ? <div className="alert alert-success">{sent}</div> : (
         <form noValidate onSubmit={async (e) => {
           e.preventDefault();
-          try { setSent((await f.submit((v) => api("/auth/password/reset/", { body: v }))).detail); } catch { /* inline */ }
+          try { setSent((await f.submit((v) => api("/auth/password/reset/", { body: { ...v, turnstile_token: ts } }))).detail); } catch { setTsKey((k) => k + 1); }
         }}>
           <FormError text={f.formError} />
           <TextField label="Email" type="email" autoComplete="email" value={f.values.email} onChange={(v) => f.set("email", v)} error={f.errors.email} required />
+          <Turnstile action="password_reset" onToken={setTs} resetKey={tsKey} />
           <SubmitButton busy={f.busy} className="btn btn-accent w-100">Send reset link</SubmitButton>
         </form>
       )}
@@ -259,6 +273,8 @@ export function PhoneLogin() {
   const [phone, setPhone] = useState<string | null>(null);
   const f = useForm({ phone: "", code: "" });
   const toast = useToast();
+  const [ts, setTs] = useState<string | null>(null);
+  const [tsKey, setTsKey] = useState(0);
   if (ready && user) return <Navigate to={homeFor(user)} replace />;
   return (
     <AuthLayout>
@@ -268,10 +284,11 @@ export function PhoneLogin() {
           <p className="text-muted mb-4">We'll text you a 6-digit code. New here? We'll create your account automatically.</p>
           <form noValidate onSubmit={async (e) => {
             e.preventDefault();
-            try { setPhone((await f.submit((v) => api("/auth/otp/request/", { body: { phone: v.phone } }))).phone); } catch { /* inline */ }
+            try { setPhone((await f.submit((v) => api("/auth/otp/request/", { body: { phone: v.phone, turnstile_token: ts } }))).phone); } catch { setTsKey((k) => k + 1); }
           }}>
             <FormError text={f.formError} />
             <TextField label="Mobile number" type="tel" inputMode="tel" autoComplete="tel" placeholder="98765 43210" value={f.values.phone} onChange={(v) => f.set("phone", v)} error={f.errors.phone} help="Indian numbers can be entered without +91." required />
+            <Turnstile action="otp" onToken={setTs} resetKey={tsKey} />
             <SubmitButton busy={f.busy} className="btn btn-accent w-100 btn-lg">Send code</SubmitButton>
           </form>
           <div className="or-sep">or</div>
@@ -291,9 +308,11 @@ export function PhoneLogin() {
             <SubmitButton busy={f.busy} className="btn btn-accent w-100 btn-lg">Verify</SubmitButton>
           </form>
           <div className="text-center mt-3">
+            <Turnstile action="otp" onToken={setTs} resetKey={tsKey} />
             <button className="btn btn-link" onClick={async () => {
-              try { await api("/auth/otp/request/", { body: { phone } }); toast("A new code has been sent."); }
+              try { await api("/auth/otp/request/", { body: { phone, turnstile_token: ts } }); toast("A new code has been sent."); }
               catch (e: any) { toast((e as ApiError).fields.phone || e.message, "danger"); }
+              finally { setTsKey((k) => k + 1); }
             }}>Didn't get it? Resend code</button>
           </div>
         </>

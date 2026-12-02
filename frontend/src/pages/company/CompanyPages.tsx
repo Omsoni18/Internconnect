@@ -3,9 +3,10 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { CheckField, FormError, SelectField, SubmitButton, TextArea, TextField } from "../../components/fields";
 import { internshipPath } from "../../components/InternshipCard";
 import { GalleryManager } from "../../components/Gallery";
+import CompanyReviews from "../../components/Reviews";
 import { PinPicker } from "../../components/MapView";
 import { useToast } from "../../components/toast";
-import { Avatar, Empty, ErrorState, Loading, LogoBox, Pagination, PillTabs, StatCard, StatusBadge } from "../../components/ui";
+import { Avatar, Empty, ErrorState, Loading, LogoBox, Pagination, PillTabs, StatCard, Stars, StatusBadge } from "../../components/ui";
 import { api, ApiError, downloadFile } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
 import { dayMonth, daysLeftLabel, fmtDate, fmtDateTime, fromLocalInput, timeAgo, toLocalInput } from "../../lib/format";
@@ -90,7 +91,8 @@ export function CompanyProfile() {
   useEffect(() => { if (data) f.setValues({ ...data, industry: data.industry ?? "", city: data.city ?? "", founded_year: data.founded_year ?? "" }); /* eslint-disable-next-line */ }, [data]);
   if (!data || !meta) return <Loading />;
   const v = f.values;
-  const keys = ["name", "tagline", "description", "industry", "website", "company_size", "founded_year", "city", "address", "contact_name", "contact_phone", "linkedin_url", "address_public"];
+  const keys = ["name", "tagline", "description", "industry", "website", "company_size", "founded_year", "city", "address", "contact_name", "contact_phone", "linkedin_url", "address_public",
+    "specialization", "public_email", "public_phone", "twitter_url", "instagram_url", "facebook_url", "youtube_url"];
   const pin = v.latitude != null && v.latitude !== "" ? { lat: Number(v.latitude), lng: Number(v.longitude) } : null;
   const cityRow = meta.cities.find((c) => String(c.id) === String(v.city));
   const cityCenter = cityRow?.latitude != null ? { lat: Number(cityRow.latitude), lng: Number(cityRow.longitude) } : null;
@@ -137,8 +139,15 @@ export function CompanyProfile() {
             <div className="col-md-6"><SelectField label="Primary industry / field" value={v.industry} onChange={(x) => f.set("industry", x)} empty="Choose…" options={meta.categories.map((c) => ({ value: String(c.id), label: c.name }))} /></div>
             <div className="col-12"><TextField label="Tagline" value={v.tagline} onChange={(x) => f.set("tagline", x)} maxLength={160} /></div>
             <div className="col-12"><TextArea label="About the company" value={v.description} onChange={(x) => f.set("description", x)} rows={6} maxLength={5000} /></div>
+            <div className="col-12"><TextField label="Specialisation" value={v.specialization} onChange={(x) => f.set("specialization", x)} maxLength={200} error={f.errors.specialization} placeholder="e.g. Fintech APIs, corporate law, hospital pharmacy" /></div>
+            <div className="col-md-6"><TextField label="Public contact email" type="email" value={v.public_email} onChange={(x) => f.set("public_email", x)} error={f.errors.public_email} help="Shown on your company page for candidate questions." /></div>
+            <div className="col-md-6"><TextField label="Public phone" type="tel" value={v.public_phone} onChange={(x) => f.set("public_phone", x)} error={f.errors.public_phone} maxLength={16} help="Optional. Shown on your company page." /></div>
             <div className="col-md-6"><TextField label="Website" type="url" value={v.website} onChange={(x) => f.set("website", x)} error={f.errors.website} placeholder="https://" /></div>
             <div className="col-md-6"><TextField label="LinkedIn URL" type="url" value={v.linkedin_url} onChange={(x) => f.set("linkedin_url", x)} error={f.errors.linkedin_url} /></div>
+            <div className="col-md-6"><TextField label="X (Twitter) URL" type="url" value={v.twitter_url} onChange={(x) => f.set("twitter_url", x)} error={f.errors.twitter_url} /></div>
+            <div className="col-md-6"><TextField label="Instagram URL" type="url" value={v.instagram_url} onChange={(x) => f.set("instagram_url", x)} error={f.errors.instagram_url} /></div>
+            <div className="col-md-6"><TextField label="Facebook URL" type="url" value={v.facebook_url} onChange={(x) => f.set("facebook_url", x)} error={f.errors.facebook_url} /></div>
+            <div className="col-md-6"><TextField label="YouTube URL" type="url" value={v.youtube_url} onChange={(x) => f.set("youtube_url", x)} error={f.errors.youtube_url} /></div>
             <div className="col-md-4"><SelectField label="Company size" value={v.company_size} onChange={(x) => f.set("company_size", x)} empty="Choose…" options={meta.choices.company_size} /></div>
             <div className="col-md-4"><TextField label="Founded year" type="number" value={v.founded_year} onChange={(x) => f.set("founded_year", x)} error={f.errors.founded_year} /></div>
             <div className="col-md-4"><SelectField label="Headquarters city" value={v.city} onChange={(x) => f.set("city", x)} empty="Choose…" options={meta.cities.map((c) => ({ value: String(c.id), label: `${c.name}, ${c.state}` }))} /></div>
@@ -324,7 +333,7 @@ export function Listings({ kind = "internship" }: { kind?: "internship" | "job" 
     try {
       if (action === "delete") await api(`/company/internships/${id}/`, { method: "DELETE" });
       else await api(`/company/internships/${id}/${action}/`, { method: "POST" });
-      toast(action === "delete" ? "Listing deleted." : action === "publish" ? "Listing published." : action === "close" ? "Listing closed." : "Listing moved to drafts.");
+      toast({ delete: "Listing deleted.", publish: "Listing published.", close: "Listing closed.", pause: "Listing paused – it's hidden until you resume it.", resume: "Listing is live again." }[action] || "Listing moved to drafts.");
       reload();
     } catch (e: any) { toast(e.message, "danger"); }
   };
@@ -339,7 +348,7 @@ export function Listings({ kind = "internship" }: { kind?: "internship" | "job" 
         <Link role="tab" aria-selected={isJob} className={isJob ? "active" : ""} to="/company/jobs"><i className="bi bi-briefcase me-1" />Jobs</Link>
       </div>
       {!verified && <div className="alert alert-warning d-flex gap-2 align-items-center"><i className="bi bi-patch-exclamation" /><div className="flex-grow-1">You can create drafts now. Listings go live once your company is verified.</div><Link className="btn btn-sm btn-primary" to="/company/verification">Get verified</Link></div>}
-      <PillTabs items={[{ value: "", label: "All" }, { value: "published", label: "Published" }, { value: "draft", label: "Draft" }, { value: "closed", label: "Closed" }]} value={query.status || ""} onChange={(v) => update({ status: v })} />
+      <PillTabs items={[{ value: "", label: "All" }, { value: "published", label: "Published" }, { value: "paused", label: "Paused" }, { value: "draft", label: "Draft" }, { value: "closed", label: "Closed" }]} value={query.status || ""} onChange={(v) => update({ status: v })} />
       <div className="card"><div className="table-responsive">
         <table className="table table-hover align-middle">
           <thead><tr><th>Title</th><th>Status</th><th>Applicants</th><th>Deadline</th><th className="text-end">Actions</th></tr></thead>
@@ -347,22 +356,31 @@ export function Listings({ kind = "internship" }: { kind?: "internship" | "job" 
             {data?.results.map((i) => (
               <tr key={i.id}>
                 <td><Link className="fw-semibold" to={internshipPath(i)}>{i.title}</Link><div className="small text-muted">{i.category.name} · {i.location} · {i.stipend}</div></td>
-                <td>{i.moderation === "removed" ? <span className="badge text-bg-danger">Removed</span> : i.moderation === "flagged" ? <span className="badge text-bg-warning">Under review</span> : i.status === "published" && i.days_left < 0 ? <span className="badge text-bg-secondary">Expired</span> : i.status === "published" ? <span className="badge text-bg-success">Live</span> : <span className="badge text-bg-light text-capitalize">{i.status}</span>}</td>
+                <td>{i.moderation === "removed" ? <span className="badge text-bg-danger">Removed</span> : i.moderation === "flagged" ? <span className="badge text-bg-warning">Under review</span> : i.status === "published" && i.days_left < 0 ? <span className="badge text-bg-secondary">Expired</span> : i.status === "published" ? <span className="badge text-bg-success">Live</span> : i.status === "paused" ? <span className="badge text-bg-warning">Paused</span> : <span className="badge text-bg-light text-capitalize">{i.status}</span>}</td>
                 <td><Link to={`/company/applications?internship=${i.id}`}>{i.n_apps}</Link>{i.n_new > 0 && <span className="chip chip-orange ms-1">{i.n_new} new</span>}</td>
                 <td className="small">{fmtDate(i.deadline)}</td>
                 <td className="text-end text-nowrap">
                   {i.moderation !== "removed" ? (
                     <>
                       <Link className="btn btn-ghost btn-sm" to={`${base}/${i.id}/edit`} aria-label="Edit"><i className="bi bi-pencil" /></Link>
-                      {i.status !== "published" ? <button className="btn btn-sm btn-outline-primary" onClick={() => act(i.id, "publish")}>Publish</button>
-                        : <button className="btn btn-sm btn-outline-primary" onClick={() => act(i.id, "close", "Close this listing? Candidates will no longer be able to apply.")}>Close</button>}
+                      {i.status === "published" ? (
+                        <>
+                          <button className="btn btn-sm btn-ghost" onClick={() => act(i.id, "pause")} title="Hide temporarily"><i className="bi bi-pause-circle me-1" />Pause</button>
+                          <button className="btn btn-sm btn-outline-primary" onClick={() => act(i.id, "close", "Close this listing? Candidates will no longer be able to apply.")}>Close</button>
+                        </>
+                      ) : i.status === "paused" ? (
+                        <>
+                          <button className="btn btn-sm btn-outline-primary" onClick={() => act(i.id, "resume")}><i className="bi bi-play-circle me-1" />Resume</button>
+                          <button className="btn btn-sm btn-ghost" onClick={() => act(i.id, "close", "Close this listing? Candidates will no longer be able to apply.")}>Close</button>
+                        </>
+                      ) : <button className="btn btn-sm btn-outline-primary" onClick={() => act(i.id, "publish")}>Publish</button>}
                       {!i.n_apps && <button className="btn btn-ghost btn-sm text-danger" aria-label="Delete" onClick={() => act(i.id, "delete", "Delete this listing permanently?")}><i className="bi bi-trash" /></button>}
                     </>
                   ) : <span className="small text-muted" title={i.moderation_note}>{i.moderation_note.slice(0, 40)}</span>}
                 </td>
               </tr>
             ))}
-            {data && !data.results.length && <tr><td colSpan={5}><Empty icon="briefcase" title={isJob ? "No job vacancies yet" : "No internships yet"} text={isJob ? "Post a full-time, part-time or contract role in a few minutes." : "Create your first internship listing in a few minutes."} action={<Link className="btn btn-accent" to={`${base}/new`}>{isJob ? "Post a job" : "Post internship"}</Link>} /></td></tr>}
+            {data && !data.results.length && <tr><td colSpan={5}><Empty icon="briefcase" title={isJob ? "No job vacancies yet" : "No internships yet"} text={isJob ? "Post a full-time, part-time, contract, temporary, freelance or apprenticeship role in a few minutes." : "Create your first internship listing in a few minutes."} action={<Link className="btn btn-accent" to={`${base}/new`}>{isJob ? "Post a job" : "Post internship"}</Link>} /></td></tr>}
           </tbody>
         </table>
       </div>{!data && <Loading />}</div>
@@ -375,8 +393,10 @@ const EMPTY_LISTING = {
   title: "", category: "", description: "", responsibilities: "", requirements: "", perks: "", skills: "",
   work_mode: "onsite", city: "", address: "", internship_type: "full_time", is_paid: true, stipend_min: "", stipend_max: "",
   duration_months: "", openings: 1, qualification: "any", experience: "fresher", start_date: "", deadline: "",
-  salary_min: "", salary_max: "", branch: "",
+  salary_min: "", salary_max: "", branch: "", locations: [] as string[], department: "", working_hours: "",
+  learning_outcomes: "", questions: "", show_recruiter: false,
 };
+const INTERNSHIP_TYPES = ["full_time", "part_time"];
 const JOB_EXPERIENCE = ["fresher", "1_3", "3_plus"];
 const LPA = 100000;
 
@@ -395,7 +415,7 @@ export function ListingForm({ kind: kindProp = "internship" }: { kind?: "interns
   useDocumentTitle(id ? "Edit listing" : isJob ? "Post a job" : "Post internship");
   useEffect(() => {
     const d = existing.data;
-    if (d) f.setValues({ ...EMPTY_LISTING, ...d, category: String(d.category_id), city: d.city_id ? String(d.city_id) : "", skills: d.skills.join(", "), start_date: d.start_date || "", stipend_min: d.stipend_min || "", stipend_max: d.stipend_max || "", duration_months: d.duration_months || "", branch: d.branch_id || "", salary_min: d.salary_min ? d.salary_min / LPA : "", salary_max: d.salary_max ? d.salary_max / LPA : "" });
+    if (d) f.setValues({ ...EMPTY_LISTING, ...d, category: String(d.category_id), city: d.city_id ? String(d.city_id) : "", skills: d.skills.join(", "), start_date: d.start_date || "", stipend_min: d.stipend_min || "", stipend_max: d.stipend_max || "", duration_months: d.duration_months || "", branch: d.branch_id || "", salary_min: d.salary_min ? d.salary_min / LPA : "", salary_max: d.salary_max ? d.salary_max / LPA : "", locations: d.location_ids || [], questions: (d.questions || []).join("\n") });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [existing.data]);
   if (!meta || (id && !existing.data)) return existing.error ? <ErrorState error={existing.error} /> : <Loading />;
@@ -413,6 +433,9 @@ export function ListingForm({ kind: kindProp = "internship" }: { kind?: "interns
       internship_type: v.internship_type, is_paid: isJob ? true : v.is_paid, stipend_min: !isJob && v.is_paid ? num(v.stipend_min) : 0, stipend_max: !isJob && v.is_paid ? num(v.stipend_max) : 0,
       duration_months: !isJob && v.duration_months ? Number(v.duration_months) : null, openings: num(v.openings) || 1, qualification: v.qualification,
       experience: v.experience, start_date: v.start_date || null, deadline: v.deadline || null,
+      department: v.department, working_hours: v.working_hours, learning_outcomes: v.learning_outcomes, show_recruiter: !!v.show_recruiter,
+      questions: String(v.questions || "").split("\n").map((q) => q.trim()).filter(Boolean),
+      locations: v.work_mode === "remote" ? [] : (v.locations || []).filter((b: string) => b !== v.branch),
     };
     try {
       let obj = await f.submit(() => (id ? api(`/company/internships/${id}/`, { method: "PATCH", body }) : api("/company/internships/", { body: { ...body, publish } })));
@@ -434,16 +457,18 @@ export function ListingForm({ kind: kindProp = "internship" }: { kind?: "interns
         {Object.values(f.errors).some(Boolean) && <div className="alert alert-danger">Please fix the highlighted fields.</div>}
         <div className="card mb-4"><div className="card-header">Basics</div><div className="card-body"><div className="row gx-3">
           <div className="col-md-8"><TextField label="Title" value={v.title} onChange={(x) => f.set("title", x)} error={f.errors.title} maxLength={150} required /></div>
+          <div className="col-md-4"><TextField label="Department" value={v.department} onChange={(x) => f.set("department", x)} error={f.errors.department} maxLength={100} placeholder="e.g. Engineering" /></div>
           <div className="col-md-4"><SelectField label="Category" value={v.category} onChange={(x) => f.set("category", x)} empty="Choose…" options={meta.categories.map((c) => ({ value: String(c.id), label: c.name }))} error={f.errors.category} required /></div>
           <div className="col-12"><TextArea label="Description" value={v.description} onChange={(x) => f.set("description", x)} rows={6} maxLength={8000} error={f.errors.description} required /></div>
           <div className="col-md-6"><TextArea label="Responsibilities" value={v.responsibilities} onChange={(x) => f.set("responsibilities", x)} placeholder="One per line" /></div>
           <div className="col-md-6"><TextArea label="Requirements" value={v.requirements} onChange={(x) => f.set("requirements", x)} placeholder="One per line" /></div>
           <div className="col-md-8"><SkillsInput label="Required skills" value={v.skills} onChange={(x) => f.set("skills", x)} error={f.errors.skills} /></div>
           <div className="col-md-4"><TextField label="Perks" value={v.perks} onChange={(x) => f.set("perks", x)} help="Comma separated, e.g. Certificate, PPO, Flexible hours" /></div>
+          <div className="col-12"><TextArea label={isJob ? "What you'll learn & grow into" : "Learning outcomes"} value={v.learning_outcomes} onChange={(x) => f.set("learning_outcomes", x)} rows={3} maxLength={2000} placeholder="One per line, e.g. Ship features to production with code review" /></div>
         </div></div></div>
         <div className="card mb-4"><div className="card-header">Location &amp; schedule</div><div className="card-body"><div className="row gx-3">
           <div className="col-md-4"><SelectField label="Work mode" value={v.work_mode} onChange={(x) => f.set("work_mode", x)} options={meta.choices.work_mode} required /></div>
-          <div className="col-md-4"><SelectField label={isJob ? "Employment type" : "Internship type"} value={v.internship_type} onChange={(x) => f.set("internship_type", x)} options={meta.choices.internship_type.filter((o) => isJob || o.value !== "contract")} required /></div>
+          <div className="col-md-4"><SelectField label={isJob ? "Employment type" : "Internship type"} value={v.internship_type} onChange={(x) => f.set("internship_type", x)} options={meta.choices.internship_type.filter((o) => isJob || INTERNSHIP_TYPES.includes(o.value))} required /></div>
           {!isJob && <div className="col-md-4"><TextField label="Duration (months)" type="number" min={1} max={24} value={v.duration_months} onChange={(x) => f.set("duration_months", x)} error={f.errors.duration_months} required /></div>}
           {v.work_mode !== "remote" && (
             <>
@@ -457,12 +482,28 @@ export function ListingForm({ kind: kindProp = "internship" }: { kind?: "interns
                   <div className="col-md-8"><TextField label="Address" value={v.address} onChange={(x) => f.set("address", x)} /></div>
                 </>
               )}
+              {(branchData?.results.length || 0) > 1 && (
+                <div className="col-12 mb-3">
+                  <div className="form-label">Also hiring at <span className="form-text">applicants choose one of the selected offices</span></div>
+                  <div className="d-flex flex-wrap gap-3">
+                    {branchData!.results.filter((b) => b.id !== v.branch).map((b) => (
+                      <label key={b.id} className="form-check">
+                        <input type="checkbox" className="form-check-input" checked={(v.locations || []).includes(b.id)}
+                          onChange={(e) => f.set("locations", e.target.checked ? [...(v.locations || []), b.id] : (v.locations || []).filter((x: string) => x !== b.id))} />
+                        <span className="form-check-label">{b.name} ({b.city_name.split(",")[0]})</span>
+                      </label>
+                    ))}
+                  </div>
+                  {f.errors.locations && <div className="invalid-feedback d-block">{f.errors.locations}</div>}
+                </div>
+              )}
               {!branchData?.results.length && <div className="col-12 form-text mb-3 mt-n2">Have several offices? <Link to="/company/profile#offices">Add them in your company profile</Link> and pick one here.</div>}
             </>
           )}
           <div className="col-md-4"><TextField label="Start date" type="date" value={v.start_date} onChange={(x) => f.set("start_date", x)} error={f.errors.start_date} /></div>
           <div className="col-md-4"><TextField label="Application deadline" type="date" value={v.deadline} onChange={(x) => f.set("deadline", x)} error={f.errors.deadline} required /></div>
           <div className="col-md-4"><TextField label="Openings" type="number" min={1} value={v.openings} onChange={(x) => f.set("openings", x)} error={f.errors.openings} required /></div>
+          <div className="col-md-8"><TextField label="Working hours" value={v.working_hours} onChange={(x) => f.set("working_hours", x)} error={f.errors.working_hours} maxLength={120} placeholder="e.g. Mon–Fri, 10am–6pm" /></div>
         </div></div></div>
         <div className="card mb-4"><div className="card-header">{isJob ? "Salary" : "Stipend"} &amp; eligibility</div><div className="card-body"><div className="row gx-3">
           {isJob ? (
@@ -479,6 +520,11 @@ export function ListingForm({ kind: kindProp = "internship" }: { kind?: "interns
           )}
           <div className="col-md-6"><SelectField label="Qualification" value={v.qualification} onChange={(x) => f.set("qualification", x)} options={meta.choices.qualification} /></div>
           <div className="col-md-6"><SelectField label="Experience" value={v.experience} onChange={(x) => f.set("experience", x)} options={meta.choices.experience.filter((o) => isJob ? JOB_EXPERIENCE.includes(o.value) : !["1_3", "3_plus"].includes(o.value))} /></div>
+        </div></div></div>
+        <div className="card mb-4"><div className="card-header">Application</div><div className="card-body"><div className="row gx-3">
+          <div className="col-12"><TextArea label="Screening questions (optional)" value={v.questions} onChange={(x) => f.set("questions", x)} rows={3} error={f.errors.questions}
+            help="One question per line, up to 5. Every applicant answers them." placeholder={"Why do you want this role?\nWhen can you start?"} /></div>
+          <div className="col-12"><CheckField label="Show our recruiter's name and public email on this listing" checked={!!v.show_recruiter} onChange={(x) => f.set("show_recruiter", x)} /></div>
         </div></div></div>
         <div className="d-flex gap-2 flex-wrap">
           <SubmitButton busy={f.busy} className="btn btn-accent btn-lg">{canPublish ? "Save & publish" : "Save (publish after verification)"}</SubmitButton>
@@ -612,7 +658,9 @@ export function ApplicantDetail() {
       </div></div>
       <div className="row g-4">
         <div className="col-xl-7">
-          {(a.cover_letter || a.availability) && <div className="card mb-4"><div className="card-header">Application</div><div className="card-body small">
+          {(a.cover_letter || a.availability || a.branch_name || a.answers?.length > 0) && <div className="card mb-4"><div className="card-header">Application</div><div className="card-body small">
+            {a.branch_name && <p><strong>Preferred office:</strong> {a.branch_name}</p>}
+            {a.answers?.map((x: any, k: number) => <div key={k} className="mb-2"><div className="fw-semibold">{x.question}</div><div className="text-pre-line">{x.answer}</div></div>)}
             {a.availability && <p><strong>Availability:</strong> {a.availability}</p>}
             {a.cover_letter && <p className="mb-0 text-pre-line">{a.cover_letter}</p>}
           </div></div>}
@@ -742,6 +790,98 @@ export function InterviewEdit() {
           <SubmitButton busy={f.busy}>Save &amp; notify candidate</SubmitButton>
         </div>
       </form>
+    </>
+  );
+}
+
+// ------------------------------------------------------------------ reviews & analytics
+
+export function CompanyReviewsPage() {
+  useDocumentTitle("Reviews");
+  const { user } = useAuth();
+  const slug = user?.profile?.type === "company" ? user.profile.slug : null;
+  return (
+    <>
+      <h1 className="h3 mb-1">Reviews</h1>
+      <p className="text-muted mb-4">What candidates say about recruiting and working with you. Reply publicly to show you listen – reviews can't be edited or removed by your company.</p>
+      {slug ? <CompanyReviews slug={slug} /> : <Loading />}
+    </>
+  );
+}
+
+const FUNNEL: [string, string][] = [["applied", "Applied"], ["shortlisted", "Shortlisted"], ["interview", "Interviewed"], ["selected", "Selected"]];
+
+export function CompanyAnalytics() {
+  useDocumentTitle("Analytics");
+  const { data, error, reload } = useApi<any>("/company/analytics/");
+  if (error) return <ErrorState error={error} retry={reload} />;
+  if (!data) return <Loading />;
+  const top = Math.max(1, data.reached.applied);
+  const peak = Math.max(1, ...data.weekly.map((w: any) => w.applications));
+  const total = Object.values(data.funnel as Record<string, number>).reduce((a, b) => a + b, 0);
+  return (
+    <>
+      <h1 className="h3 mb-4">Recruiting analytics</h1>
+      <div className="row g-3 mb-4">
+        {FUNNEL.map(([k, label]) => (
+          <div className="col-6 col-md-3" key={k}><div className="card stat"><div>
+            <div className="num">{data.reached[k]}</div>
+            <div className="lbl">{label}{k !== "applied" && data.reached.applied ? ` · ${Math.round((100 * data.reached[k]) / top)}%` : ""}</div>
+          </div></div></div>
+        ))}
+      </div>
+      <div className="row g-4">
+        <div className="col-xl-6">
+          <div className="card mb-4"><div className="card-header">Hiring funnel</div><div className="card-body">
+            {FUNNEL.map(([k, label]) => (
+              <div className="mb-2" key={k}>
+                <div className="d-flex justify-content-between small"><span>{label}</span><b>{data.reached[k]}</b></div>
+                <div className="dist-bar"><span style={{ width: `${(100 * data.reached[k]) / top}%` }} /></div>
+              </div>
+            ))}
+            <div className="small text-muted mt-2">{total} applications in total · {data.funnel.rejected} not selected · {data.funnel.withdrawn} withdrawn</div>
+          </div></div>
+        </div>
+        <div className="col-xl-6">
+          <div className="card mb-4"><div className="card-header">Applications per week (last 12 weeks)</div><div className="card-body">
+            {data.weekly.length ? (
+              <>
+                <div className="bars" role="img" aria-label="Applications per week">
+                  {data.weekly.map((w: any) => <div className="bar" key={w.week} title={`Week of ${fmtDate(w.week)}: ${w.applications}`}><span style={{ height: `${Math.max(2, (100 * w.applications) / peak)}%` }} /></div>)}
+                </div>
+                <div className="bars-labels mt-1">{data.weekly.map((w: any) => <span key={w.week}>{w.week.slice(5)}</span>)}</div>
+              </>
+            ) : <Empty icon="bar-chart" title="No applications yet" />}
+          </div></div>
+        </div>
+      </div>
+      <div className="card mb-4"><div className="card-header">Listing performance</div><div className="table-responsive">
+        <table className="table align-middle mb-0">
+          <thead><tr><th>Listing</th><th className="text-end">Views</th><th className="text-end">Applications</th><th className="text-end">Shortlisted+</th><th className="text-end">View → apply</th></tr></thead>
+          <tbody>
+            {data.listings.map((l: any) => (
+              <tr key={l.id}>
+                <td><Link to={`/company/applications?internship=${l.id}`} className="fw-semibold">{l.title}</Link> <span className="chip ms-1">{l.kind === "job" ? "Job" : "Internship"}</span> <span className="small text-muted text-capitalize">{l.status}</span></td>
+                <td className="text-end">{l.views.toLocaleString("en-IN")}</td>
+                <td className="text-end">{l.applications}</td>
+                <td className="text-end">{l.shortlisted}</td>
+                <td className="text-end">{l.conversion == null ? "–" : `${l.conversion}%`}</td>
+              </tr>
+            ))}
+            {!data.listings.length && <tr><td colSpan={5}><Empty icon="briefcase" title="No listings yet" /></td></tr>}
+          </tbody>
+        </table>
+      </div></div>
+      {data.reviews.count > 0 && (
+        <div className="card"><div className="card-header d-flex justify-content-between">Review ratings <Link className="small fw-normal" to="/company/reviews">All reviews</Link></div><div className="card-body">
+          <div className="d-flex align-items-center gap-2 mb-3"><span className="review-avg">{data.reviews.average?.toFixed(1)}</span><Stars value={data.reviews.average || 0} /><span className="text-muted small">({data.reviews.count})</span></div>
+          <div className="row g-2 small">
+            {data.reviews.categories.filter((c: any) => c.average != null).map((c: any) => (
+              <div className="col-md-6" key={c.key}><div className="d-flex justify-content-between"><span>{c.label}</span><b>{c.average.toFixed(1)}</b></div></div>
+            ))}
+          </div>
+        </div></div>
+      )}
     </>
   );
 }

@@ -102,6 +102,7 @@ class Internship(UUIDModel):
     class Status(models.TextChoices):
         DRAFT = "draft", "Draft"
         PUBLISHED = "published", "Published"
+        PAUSED = "paused", "Paused"
         CLOSED = "closed", "Closed"
 
     class Moderation(models.TextChoices):
@@ -118,6 +119,11 @@ class Internship(UUIDModel):
         FULL_TIME = "full_time", "Full-time"
         PART_TIME = "part_time", "Part-time"
         CONTRACT = "contract", "Contract"
+        TEMPORARY = "temporary", "Temporary"
+        FREELANCE = "freelance", "Freelance"
+        APPRENTICESHIP = "apprenticeship", "Apprenticeship"
+
+    MAX_QUESTIONS = 5
 
     class Qualification(models.TextChoices):
         ANY = "any", "Any"
@@ -137,19 +143,28 @@ class Internship(UUIDModel):
     company = models.ForeignKey("companies.CompanyProfile", on_delete=models.CASCADE, related_name="internships")
     branch = models.ForeignKey("companies.CompanyBranch", on_delete=models.SET_NULL, null=True, blank=True,
                                related_name="listings", help_text="Office this role is based at")
+    locations = models.ManyToManyField("companies.CompanyBranch", blank=True, related_name="extra_listings",
+                                       help_text="Other offices hiring for this role; the applicant picks one")
     title = models.CharField(max_length=150)
+    department = models.CharField(max_length=100, blank=True, help_text="e.g. Engineering, Finance, Legal")
     slug = models.SlugField(max_length=170)
     category = models.ForeignKey(Category, on_delete=models.PROTECT, related_name="internships")
     description = models.TextField(max_length=8000)
     responsibilities = models.TextField(max_length=4000, blank=True)
     requirements = models.TextField(max_length=4000, blank=True)
     perks = models.CharField(max_length=300, blank=True, help_text="Comma separated, e.g. Certificate, PPO, Flexible hours")
+    learning_outcomes = models.TextField(max_length=2000, blank=True, help_text="What the intern / hire will learn")
+    working_hours = models.CharField(max_length=120, blank=True, help_text="e.g. Mon-Fri, 10am-6pm")
+    questions = models.JSONField(default=list, blank=True,
+                                 help_text="Up to 5 screening questions every applicant answers")
+    show_recruiter = models.BooleanField(default=False,
+                                         help_text="Show the company's recruiter name and public email on the listing")
     skills = models.ManyToManyField(Skill, blank=True, related_name="internships")
 
     city = models.ForeignKey("core.City", on_delete=models.PROTECT, null=True, blank=True, related_name="internships")
     address = models.CharField(max_length=255, blank=True)
     work_mode = models.CharField(max_length=10, choices=WorkMode.choices, default=WorkMode.ONSITE, db_index=True)
-    internship_type = models.CharField(max_length=10, choices=Type.choices, default=Type.FULL_TIME)
+    internship_type = models.CharField(max_length=16, choices=Type.choices, default=Type.FULL_TIME)
 
     is_paid = models.BooleanField(default=True, db_index=True)
     stipend_min = models.PositiveIntegerField(default=0, help_text="Monthly, in INR")
@@ -210,6 +225,10 @@ class Internship(UUIDModel):
             raise ValidationError({"stipend_max": "Maximum stipend must be at least the minimum."})
         if self.work_mode != self.WorkMode.REMOTE and not self.city_id:
             raise ValidationError({"city": "On-site and hybrid roles need a city."})
+        qs = [q.strip() for q in (self.questions or []) if isinstance(q, str) and q.strip()]
+        if len(qs) > self.MAX_QUESTIONS or any(len(q) > 300 for q in qs):
+            raise ValidationError({"questions": f"Up to {self.MAX_QUESTIONS} questions of at most 300 characters."})
+        self.questions = qs
         if self.start_date and self.deadline and self.start_date < self.deadline:
             raise ValidationError({"start_date": "Start date should be on or after the application deadline."})
 
@@ -266,6 +285,13 @@ class Internship(UUIDModel):
             return "Remote"
         base = f"{self.city.name}, {self.city.state}" if self.city else "-"
         return f"{self.branch.name} · {base}" if self.branch_id and self.branch else base
+
+    def office_choices(self):
+        """Offices an applicant can choose between (primary branch first, then extra locations)."""
+        offices = [self.branch] if self.branch_id else []
+        if self.pk:
+            offices += [b for b in self.locations.select_related("city").all() if b.pk != self.branch_id]
+        return offices
 
     @property
     def perks_list(self):

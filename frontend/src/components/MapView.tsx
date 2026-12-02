@@ -98,8 +98,10 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
     }
     if (!m.getSource("route")) {
       m.addSource("route", { type: "geojson", data: routeData.current });
-      m.addLayer({ id: "route-casing", type: "line", source: "route", layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": "#1a56b8", "line-width": 9 } });
-      m.addLayer({ id: "route-line", type: "line", source: "route", layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": "#4b8bf5", "line-width": 5.5 } });
+      // Alternatives (faded) underneath the chosen route.
+      m.addLayer({ id: "route-alt", type: "line", source: "route", filter: ["==", ["get", "alt"], true], layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": "#8fa6c8", "line-width": 6, "line-opacity": 0.8 } });
+      m.addLayer({ id: "route-casing", type: "line", source: "route", filter: ["!=", ["get", "alt"], true], layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": "#1a56b8", "line-width": 9 } });
+      m.addLayer({ id: "route-line", type: "line", source: "route", filter: ["!=", ["get", "alt"], true], layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": "#4b8bf5", "line-width": 5.5 } });
     }
   };
 
@@ -190,18 +192,18 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
       const ring = (circlePolygon(circle.at, circle.km).geometry.coordinates[0]) as [number, number][];
       const b = new maplibregl.LngLatBounds();
       ring.forEach((pt) => b.extend(pt));
-      m.fitBounds(b, { padding: isMobile() ? { top: 150, bottom: 110, left: 20, right: 20 } : 40, duration: 600 });
+      m.fitBounds(b, { padding: isMobile() ? { top: 150, bottom: 110, left: 20, right: 20 } : 40, duration: 600, bearing: 0 });
       return;
     }
     if (focus) {
-      m.easeTo({ center: [focus.lng, focus.lat], zoom: 11.5, duration: 700 });
+      m.easeTo({ center: [focus.lng, focus.lat], zoom: 11.5, bearing: 0, duration: 700 });
       return;
     }
     if (!companies.length) return;
     const b = new maplibregl.LngLatBounds();
     companies.forEach((c) => b.extend([c.location.lng, c.location.lat]));
     if (me) b.extend([me.lng, me.lat]);
-    m.fitBounds(b, { padding: isMobile() ? { top: 150, bottom: 110, left: 30, right: 30 } : 70, maxZoom: 13, duration: 600 });
+    m.fitBounds(b, { padding: isMobile() ? { top: 150, bottom: 110, left: 30, right: 30 } : 70, maxZoom: 13, duration: 600, bearing: 0 });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fitKey]);
 
@@ -222,7 +224,10 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
 
   useEffect(() => {
     routeData.current = route
-      ? { type: "FeatureCollection", features: [{ type: "Feature", geometry: route.geometry, properties: {} }] }
+      ? { type: "FeatureCollection", features: [
+          ...(route.alternatives || []).map((a) => ({ type: "Feature" as const, geometry: a.geometry, properties: { alt: true } })),
+          { type: "Feature", geometry: route.geometry, properties: { alt: false } },
+        ] }
       : { type: "FeatureCollection", features: [] };
     const m = map.current!;
     (m.getSource("route") as GeoJSONSource | undefined)?.setData(routeData.current);

@@ -12,8 +12,7 @@ export interface AuthConfig {
   google_client_id: string | null;
   phone_login: boolean;
   email_verification: string;
-  transit_directions?: boolean;
-  google_routes?: boolean;
+  turnstile_site_key?: string | null;
 }
 
 const MetaContext = createContext<{ meta: Meta | null; config: AuthConfig | null; error: string | null }>({

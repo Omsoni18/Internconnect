@@ -132,7 +132,8 @@ class InternshipViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewse
             row["saved"] = row["id"] in saved
         resp = self.get_paginated_response(data)
         near = params.get("near")
-        resp.data["near"] = {"id": near.id, "name": near.name} if near else None
+        resp.data["near"] = ({"id": near.id, "name": near.name} if hasattr(near, "id")
+                             else {"id": None, "name": "your location"} if near else None)
         return resp
 
     def retrieve(self, request, *args, **kwargs):
@@ -148,7 +149,12 @@ class InternshipViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewse
             data["views_count"] += 1  # include this view
         company = obj.company
         data["company"].update({"tagline": company.tagline, "description": company.description,
-                                "website": company.website})
+                                "website": company.website, "specialization": company.specialization,
+                                "industry": company.industry.name if company.industry else None,
+                                "company_size": company.get_company_size_display() if company.company_size else ""})
+        # Recruiter details only when the company opted in for this listing.
+        data["recruiter"] = ({"name": company.contact_name, "email": company.public_email}
+                             if obj.show_recruiter and (company.contact_name or company.public_email) else None)
         student = _student(request)
         app = Application.objects.filter(student=student, internship=obj).first() if student else None
         data.update({
@@ -265,6 +271,24 @@ class ManageInternshipViewSet(viewsets.ModelViewSet):
         obj.save(update_fields=["status", "updated_at"])
         audit(request, "internship.unpublish", obj)
         return self._out(obj)
+
+    @action(detail=True, methods=["post"])
+    def pause(self, request, pk=None):
+        """Temporarily stop new applications (hidden from search) without closing the listing."""
+        obj = self.get_object()
+        if obj.status != Internship.Status.PUBLISHED:
+            raise ValidationError({"detail": "Only live listings can be paused."})
+        obj.status = Internship.Status.PAUSED
+        obj.save(update_fields=["status", "updated_at"])
+        audit(request, "internship.pause", obj)
+        return self._out(obj)
+
+    @action(detail=True, methods=["post"])
+    def resume(self, request, pk=None):
+        obj = self.get_object()
+        if obj.status != Internship.Status.PAUSED:
+            raise ValidationError({"detail": "This listing isn't paused."})
+        return self.publish(request, pk)
 
     @action(detail=True, methods=["post"])
     def close(self, request, pk=None):

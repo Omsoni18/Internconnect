@@ -110,12 +110,13 @@ If you don't want Vercel to proxy the API, set `VITE_API_URL=https://<api-host>`
 | `GOOGLE_OAUTH_CLIENT_ID` | `…apps.googleusercontent.com` | Optional |
 | `SMS_BACKEND`, `TWILIO_*` / `MSG91_*` | | Optional; needed for phone login |
 
-**Companies map (`/map`):**
-- *Maps:* MapLibre vector maps from OpenFreeMap (free, no key) with a satellite layer from Esri World Imagery. Override them with `VITE_MAP_STYLE_STREETS`, `VITE_MAP_STYLE_LIGHT`, `VITE_MAP_SATELLITE_TILES` and `VITE_MAP_SATELLITE_ATTRIBUTION` in Vercel (for example MapTiler for both). For commercial production use of Esri imagery, create a free ArcGIS Location Platform account and put your keyed tile URL in `VITE_MAP_SATELLITE_TILES`.
-- *Place search and routes* go through the API (`/api/v1/geo/search/`, `/api/v1/geo/route/`), which caches results and rate-limits callers (`THROTTLE_GEO`, default 30/min). The defaults are Photon (komoot) and the FOSSGIS OSRM server. Both are free community services limited to about 1 request/second and not meant for high-traffic sites. When traffic grows, set `GEOCODER_URL` (Photon-compatible) and `ROUTER_URL` (OSRM-compatible, with `{mode}` and `{coords}` placeholders) to your own servers or a paid provider.
-- *Real offices:* run `python manage.py import_osm_places --all-cities` once in the Render shell. It takes about 15 minutes and imports offices, hospitals, hotels and factories from OpenStreetMap (ODbL). The `internconnect-refresh-places` cron job repeats it monthly. These offices show as "Not on InternConnect yet", with no internships, ratings or reviews. A company can claim one, and admins approve claims at `/staff/claims`.
-- *Google directions (optional):* setting `GOOGLE_MAPS_API_KEY` switches **Car** to Google with live traffic and adds **Bike** (two-wheeler, scooter/motorbike) and **Transit** (bus, metro, train) tabs. **Cycle** and **Walk** stay on the free OSRM server. Traffic-aware routes are billed at a higher Google rate than basic ones, so set the budget alert. Set `GOOGLE_MAPS_API_KEY` on the API service (never in Vercel). In Google Cloud: create a project, enable billing and **Routes API** only, create an API key, and under *API restrictions* allow just the Routes API. Then set a budget alert and a daily quota under *Quotas*. The key stays on the server; the API caches each route for 10 minutes and the `geo` throttle limits each user. Without the key, the tab is hidden and "Start navigation in Google Maps" still offers transit in the Google Maps app.
-- *Directions* opens Google Maps with no API key. Companies set their office pin in **Company profile**.
+**Companies map (`/map`):** open-source stack only, no Google services. Details and provider swaps are in [maps.md](maps.md).
+- *Database:* the `core.0004_postgis` migration runs `CREATE EXTENSION postgis`. Neon, Render Postgres, Railway and Supabase allow this for the database owner. On a self-managed server, run it once as a superuser.
+- *Map tiles:* OpenFreeMap (Standard / Light / Dark) and Esri imagery (Satellite), overridable with `VITE_MAP_STYLE_*` and `VITE_MAP_SATELLITE_*` in Vercel.
+- *Search, reverse geocoding and routes:* Photon and FOSSGIS OSRM through the API (`/api/v1/geo/search|reverse|route/`), cached and rate-limited by `THROTTLE_GEO`. Set `GEOCODER_URL`, `REVERSE_GEOCODER_URL` and `ROUTER_URL` to your own servers before real traffic.
+- *Real offices:* `IMPORT_OSM_CITIES=all` on the first boot (free plan) or `python manage.py import_osm_places --all-cities` imports OpenStreetMap offices (ODbL) shown as "Not on InternConnect yet".
+
+**Security add-ons:** Cloudflare Turnstile (`TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY`), WAF rules and R2 storage are covered in [cloudflare.md](cloudflare.md).
 
 **Frontend:** see `frontend/.env.example`. Nothing is required in proxy mode. `VITE_API_URL` is only used for direct mode. Only `VITE_*` variables reach the browser, so never put secrets there.
 

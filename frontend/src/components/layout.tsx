@@ -243,6 +243,8 @@ const SIDEBARS: Record<string, { label?: string; to?: string; icon?: string; tex
     { to: "/company/jobs", icon: "briefcase", text: "Jobs" },
     { to: "/company/applications", icon: "people", text: "Applicants" },
     { to: "/company/interviews", icon: "calendar-event", text: "Interviews" },
+    { to: "/company/reviews", icon: "star", text: "Reviews" },
+    { to: "/company/analytics", icon: "bar-chart-line", text: "Analytics" },
     { label: "Company" },
     { to: "/company/profile", icon: "building", text: "Company profile" },
     { to: "/company/verification", icon: "patch-check", text: "Verification" },

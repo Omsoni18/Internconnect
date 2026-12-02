@@ -3,7 +3,7 @@ Database-backed internship search used by both the HTML pages and the REST API.
 
 - Full-text search: PostgreSQL tsvector (weighted, GIN-indexed) with prefix matching,
   plus a trigram-free icontains fallback on title/company for very short terms.
-- Distance: Haversine great-circle distance computed in SQL from city coordinates.
+- Distance: PostGIS geography distance (GiST-indexed) to the listing's branch office or city.
 """
 import re
 from datetime import timedelta
@@ -11,7 +11,6 @@ from datetime import timedelta
 from django import forms
 from django.contrib.postgres.search import SearchQuery, SearchRank
 from django.db.models import Case, Exists, F, FloatField, OuterRef, Q, Value, When
-from django.db.models.functions import ACos, Cos, Least, Radians, Sin
 from django.utils import timezone
 
 from core.models import City
@@ -57,6 +56,7 @@ class InternshipSearchForm(forms.Form):
     near = forms.ModelChoiceField(
         queryset=City.objects.all(), required=False, empty_label="Choose a city", label="Distance from"
     )
+    near_point = forms.CharField(required=False, max_length=40, help_text="lat,lng - distance from an exact spot")
     paid = forms.ChoiceField(choices=PAID_CHOICES, required=False, label="Paid / unpaid")
     stipend_min = forms.TypedChoiceField(choices=STIPEND_CHOICES, required=False, coerce=int, empty_value=None,
                                          label="Minimum stipend")
@@ -75,8 +75,21 @@ class InternshipSearchForm(forms.Form):
         self.fields["state"].choices = [("", "Any state")] + [(s, s) for s in states]
         self.default_near = default_near
 
+    def clean_near_point(self):
+        raw = self.cleaned_data.get("near_point")
+        if not raw:
+            return None
+        from core.spatial import parse_point
+        try:
+            return parse_point(raw, "near_point")
+        except ValueError:
+            raise forms.ValidationError("Use lat,lng inside India.")
+
     def clean(self):
         data = super().clean()
+        if data.get("near_point"):
+            data["near"] = data["near_point"]
+            return data
         if (data.get("distance") or data.get("sort") == "distance") and not (data.get("near") or self.default_near):
             data["near"] = data.get("city")
         if not data.get("near"):
@@ -95,25 +108,35 @@ def build_tsquery(text):
     return SearchQuery(" & ".join(f"{t}:*" for t in tokens), search_type="raw", config="english")
 
 
-def distance_expression(city):
-    """Great-circle distance in km; NULL for remote listings without a city.
+# Listing in the company's own (pinned) headquarters city -> measure to the headquarters pin.
+_AT_HQ = Q(city__isnull=False, company__latitude__isnull=False, city=F("company__city"))
 
-    (PostgreSQL's LEAST() ignores NULLs, so the remote case must be handled explicitly.)
+
+def distance_expression(origin):
+    """PostGIS distance in km from ``origin`` (a City or a (lat, lng) tuple) to the listing's office.
+
+    The office is the listing's branch when it has one, else the company's pinned headquarters
+    when the listing is in the headquarters' city, else the listing's city centre. Remote listings
+    without a city get NULL.
     """
-    lat, lng = float(city.latitude), float(city.longitude)
-    return Case(When(city__isnull=True, then=Value(None, output_field=FloatField())), default=_haversine(lat, lng),
-                output_field=FloatField())
+    from core.spatial import DistanceKm, field_point, point
+    lat, lng = (float(origin.latitude), float(origin.longitude)) if hasattr(origin, "latitude") else origin
+    o = point(lat, lng)
+    return Case(
+        When(branch__isnull=False, then=DistanceKm(field_point("branch__"), o)),
+        When(_AT_HQ, then=DistanceKm(field_point("company__"), o)),
+        When(city__isnull=False, then=DistanceKm(field_point("city__"), o)),
+        default=Value(None, output_field=FloatField()), output_field=FloatField())
 
 
-def _haversine(lat, lng):
-    return 6371.0 * ACos(
-        Least(
-            Value(1.0),
-            Cos(Radians(Value(lat))) * Cos(Radians(F("city__latitude"))) * Cos(Radians(F("city__longitude")) - Radians(Value(lng)))
-            + Sin(Radians(Value(lat))) * Sin(Radians(F("city__latitude"))),
-        ),
-        output_field=FloatField(),
-    )
+def within_expression(origin, km):
+    """Index-assisted radius filter matching distance_expression()."""
+    from core.spatial import DWithin, field_point, point
+    lat, lng = (float(origin.latitude), float(origin.longitude)) if hasattr(origin, "latitude") else origin
+    o = point(lat, lng)
+    return ((Q(branch__isnull=False) & Q(DWithin(field_point("branch__"), o, km)))
+            | (Q(branch__isnull=True) & _AT_HQ & Q(DWithin(field_point("company__"), o, km)))
+            | (Q(branch__isnull=True, city__isnull=False) & ~_AT_HQ & Q(DWithin(field_point("city__"), o, km))))
 
 
 def search_internships(params, base_qs=None):
@@ -181,7 +204,7 @@ def search_internships(params, base_qs=None):
     if near is not None:
         qs = qs.annotate(distance_km=distance_expression(near))
         if p.get("distance"):
-            qs = qs.filter(city__isnull=False, distance_km__lte=p["distance"])
+            qs = qs.filter(within_expression(near, p["distance"]))
 
     if sort == "relevance" and q:
         qs = qs.order_by(F("rank").desc(nulls_last=True), "-published_at")

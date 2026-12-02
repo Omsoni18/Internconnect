@@ -140,9 +140,38 @@ Throttles (per IP / user): anonymous 300/min, user 600/min, auth endpoints 20/mi
 | GET | `/company/applications/?kind=job` | company | Track applicants per opportunity type. |
 | GET/POST | `/company/branches/` | company | Office list or create one (`name`, `address`, `city`, `latitude`, `longitude` inside India). |
 | PATCH/DELETE | `/company/branches/<id>/` | company | Editing an office moves its on-site listings to the new city. |
-| GET | `/companies/map/?q=&category=&hiring=1&kind=` | public | Verified companies with location, rating, `internships_count`, `jobs_count`, branches and top listings. |
-| GET | `/places/map/?bbox=w,s,e,n` | public | Real offices from OpenStreetMap that aren't on InternConnect yet (zoomed-in viewport only). |
+| GET | `/companies/map/?q=&category=&hiring=1&kind=&near=lat,lng&radius_km=&bbox=w,s,e,n&limit=` | public | Verified companies with location, rating, `internships_count`, `jobs_count`, branches and top listings. PostGIS: `near` sorts nearest-first by the closest office (HQ or branch) and adds `distance_km`; `radius_km` (≤250) keeps companies with an office within range; `bbox` keeps those with an office in view. `truncated` is true when more than `limit` (default 500) match. |
+| GET | `/places/map/?bbox=w,s,e,n&near=lat,lng&radius_km=` | public | Real offices from OpenStreetMap that aren't on InternConnect yet, inside the viewport (≤4 sq. degrees) and/or within `radius_km` (≤50) of `near`. |
 | GET / POST | `/places/<id>/`, `/places/<id>/claim/` | public / company | Place detail and claim request. |
 | GET/POST | `/admin/place-claims/`, `/admin/place-claims/<id>/` | admin | Review claims (`decision`: approve/reject, `notes`). |
-| GET | `/geo/search/?q=` | public | Address/area search (Photon, cached, throttled). |
-| GET | `/geo/route/?from=lat,lng&to=lat,lng&mode=car\|bike\|foot` | public | Route geometry, distance, duration and turn-by-turn steps (OSRM, cached, throttled). |
+| GET | `/geo/search/?q=&near=lat,lng` | public | Address/area/postcode/landmark search (Photon, India only, biased to `near` or else Gujarat; cached, throttled). |
+| GET | `/geo/reverse/?at=lat,lng` | public | Nearest address for a point (Photon reverse). |
+| GET | `/geo/route/?from=lat,lng&to=lat,lng&mode=car\|bike\|foot` | public | Route geometry, distance, duration and turn-by-turn steps, plus up to 2 `alternatives` (OSRM, cached, throttled). No live traffic. |
+
+## v3: geographic search, opportunity details and bot checks
+
+| Method | Path | Auth | Notes |
+|---|---|---|---|
+| GET | `/internships/?near_point=lat,lng&distance=5..250&sort=distance` | public | Nearby internships/jobs measured with PostGIS to the listing's office (branch, else the company's pinned HQ in that city, else the city centre). `near=<city id>` still works. |
+| GET | `/companies/<slug>/?near=lat,lng` | public | Adds `distance_km` to the HQ and each branch. Branches list each office; listings carry `branch` so roles can be grouped by office. |
+| POST | `/company/internships/<id>/pause/` · `/resume/` | company | Hide a live listing temporarily / bring it back (re-checks verification and deadline). Also `publish`, `unpublish` (to draft), `close`, `DELETE` (no applications). |
+| POST/PATCH | `/company/internships/` | company | New fields: `department`, `working_hours`, `learning_outcomes`, `questions` (≤5 strings), `show_recruiter`, `locations` (extra branch ids), `internship_type` adds `temporary`, `freelance`, `apprenticeship`. |
+| POST | `/applications/` | student | Adds `branch` (required when the listing has several offices) and `answers` (one per screening question). Responses include `branch_name` and `answers` (question + answer). |
+| GET | `/applications/?kind=internship\|job`, `/student/saved/?kind=` | student | Separate internship and job lists. |
+| GET | `/company/analytics/` | company | Funnel (current + ever reached), weekly applications (12 weeks), per-listing views → applications, review ratings. |
+
+**Spec endpoint names → this API** (kept to the existing conventions instead of duplicating routes):
+
+| Spec | Here |
+|---|---|
+| `GET /api/companies/`, `/companies/nearby/` | `GET /api/v1/companies/map/` (+ `near`, `radius_km`, `bbox`) |
+| `GET /api/companies/{id}/`, `/locations/`, `/internships/`, `/jobs/` | `GET /api/v1/companies/<slug>/` (profile, `branches`, `listings` with `kind`) |
+| `GET/POST /api/companies/{id}/reviews/` | `GET/POST /api/v1/companies/<slug>/reviews/` |
+| `GET /api/locations/search/`, `/reverse/` | `GET /api/v1/geo/search/`, `/api/v1/geo/reverse/` |
+| `GET /api/internships/`, `/jobs/` | `GET /api/v1/internships/?kind=internship\|job` |
+| `POST/GET /api/applications/` | `POST/GET /api/v1/applications/` |
+| `POST /api/company/internships/`, `/company/jobs/` | `POST /api/v1/company/internships/` with `kind` |
+| `GET /api/company/applications/` | `GET /api/v1/company/applications/` |
+| `GET /api/routes/` | `GET /api/v1/geo/route/` |
+
+**Cloudflare Turnstile.** When `TURNSTILE_SECRET_KEY` is set, `/auth/register/`, `/auth/password/reset/`, `/auth/otp/request/`, review creation, and `/auth/login/` after 2 failed attempts need `turnstile_token` in the body. Missing or invalid tokens get `400 {"detail": "...", "code": "turnstile_required"}`. `/auth/config/` exposes `turnstile_site_key`.

@@ -22,6 +22,7 @@ from rest_framework.throttling import SimpleRateThrottle
 from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.tokens import RefreshToken
 
+from core import turnstile
 from core.audit import audit, client_ip
 
 from . import serializers as s
@@ -55,6 +56,13 @@ def lockout_response(request, *args, **kwargs):
                         status=429)
 
 
+def _recent_failures(email):
+    """Failed password attempts recorded by django-axes for this email (any IP)."""
+    from axes.models import AccessAttempt
+    from django.db.models import Sum
+    return AccessAttempt.objects.filter(username=email).aggregate(n=Sum("failures_since_start"))["n"] or 0
+
+
 def _needs_verification(user):
     return settings.EMAIL_VERIFICATION == "mandatory" and user.email and not user.email_verified
 
@@ -70,8 +78,7 @@ def auth_config(request):
         "google_client_id": settings.GOOGLE_OAUTH_CLIENT_ID or None,
         "phone_login": settings.PHONE_LOGIN_ENABLED,
         "email_verification": settings.EMAIL_VERIFICATION,
-        "transit_directions": bool(settings.GOOGLE_MAPS_API_KEY),
-        "google_routes": bool(settings.GOOGLE_MAPS_API_KEY),
+        "turnstile_site_key": settings.TURNSTILE_SITE_KEY if settings.TURNSTILE_SECRET_KEY else None,
     }), 300)
 
 
@@ -87,6 +94,7 @@ def _public_cache(response, seconds):
 @permission_classes([AllowAny])
 @throttle_classes([AuthThrottle])
 def register(request):
+    turnstile.verify(request, "signup")
     ser = s.RegisterSerializer(data=request.data)
     ser.is_valid(raise_exception=True)
     d = ser.validated_data
@@ -146,6 +154,8 @@ def login(request):
     ser = s.LoginSerializer(data=request.data)
     ser.is_valid(raise_exception=True)
     email = ser.validated_data["email"].strip().lower()
+    if _recent_failures(email) >= settings.TURNSTILE_LOGIN_AFTER_FAILURES:
+        turnstile.verify(request, "login")  # bot check only after repeated failed attempts
     user = authenticate(request=request, username=email, password=ser.validated_data["password"])
     if getattr(request, "axes_locked_out", False):
         return lockout_response(request)
@@ -199,6 +209,7 @@ def logout(request):
 @permission_classes([AllowAny])
 @throttle_classes([AuthThrottle])
 def password_reset(request):
+    turnstile.verify(request, "password_reset")
     ser = s.EmailSerializer(data=request.data)
     ser.is_valid(raise_exception=True)
     user = User.objects.filter(email__iexact=ser.validated_data["email"], is_active=True).first()
@@ -286,6 +297,7 @@ def google_login(request):
 def otp_request(request):
     if not settings.PHONE_LOGIN_ENABLED:
         raise ValidationError({"detail": "Phone sign-in is disabled."})
+    turnstile.verify(request, "otp")
     ser = s.PhoneSerializer(data=request.data)
     ser.is_valid(raise_exception=True)
     try:

@@ -2,7 +2,7 @@
 #   docker compose up -d   ->  API on http://127.0.0.1:8000
 services:
   db:
-    image: postgres:16-alpine
+    image: postgis/postgis:16-3.4-alpine
     environment:
       POSTGRES_DB: internconnect
       POSTGRES_USER: internconnect

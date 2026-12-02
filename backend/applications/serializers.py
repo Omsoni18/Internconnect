@@ -7,6 +7,7 @@ from .models import Application, ApplicationStatusHistory
 
 class InternshipRefSerializer(serializers.Serializer):
     id = serializers.UUIDField()
+    kind = serializers.CharField()
     title = serializers.CharField()
     slug = serializers.CharField()
     location = serializers.CharField(source="location_display")
@@ -36,13 +37,15 @@ class StudentApplicationSerializer(serializers.ModelSerializer):
     internship = InternshipRefSerializer(read_only=True)
     status_label = serializers.CharField(source="get_status_display", read_only=True)
     resume_title = serializers.CharField(source="resume.title", read_only=True)
+    branch_name = serializers.CharField(source="branch.name", read_only=True, default=None)
     is_active = serializers.BooleanField(read_only=True)
     pipeline_index = serializers.IntegerField(read_only=True)
 
     class Meta:
         model = Application
         fields = ["id", "internship", "status", "status_label", "is_active", "pipeline_index", "resume",
-                  "resume_title", "cover_letter", "availability", "created_at", "status_changed_at"]
+                  "resume_title", "cover_letter", "availability", "created_at", "status_changed_at",
+                  "branch_name", "answers"]
 
 
 class ApplySerializer(serializers.Serializer):
@@ -50,6 +53,9 @@ class ApplySerializer(serializers.Serializer):
     resume = serializers.UUIDField()
     cover_letter = serializers.CharField(max_length=3000, required=False, allow_blank=True)
     availability = serializers.CharField(max_length=200, required=False, allow_blank=True)
+    branch = serializers.UUIDField(required=False, allow_null=True)
+    answers = serializers.ListField(child=serializers.CharField(max_length=1500, allow_blank=True), max_length=5,
+                                    required=False)
 
 
 class CompanyApplicationSerializer(serializers.ModelSerializer):
@@ -60,11 +66,13 @@ class CompanyApplicationSerializer(serializers.ModelSerializer):
     student_city = serializers.SerializerMethodField()
     allowed_statuses = serializers.SerializerMethodField()
     resume_content_type = serializers.CharField(source="resume.content_type", read_only=True)
+    branch_name = serializers.CharField(source="branch.name", read_only=True, default=None)
 
     class Meta:
         model = Application
         fields = ["id", "internship", "status", "status_label", "student_name", "student_headline", "student_city",
-                  "resume", "resume_content_type", "allowed_statuses", "created_at", "status_changed_at"]
+                  "resume", "resume_content_type", "allowed_statuses", "created_at", "status_changed_at",
+                  "branch_name", "answers"]
 
     def get_student_city(self, obj):
         return obj.student.city.name if obj.student.city_id else None

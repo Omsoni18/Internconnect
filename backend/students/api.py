@@ -210,7 +210,9 @@ def saved(request):
 
     student = _profile(request)
     qs = SavedInternship.objects.filter(student=student).select_related(
-        "internship__company", "internship__city", "internship__category")
+        "internship__company", "internship__city", "internship__category", "internship__branch")
+    if request.query_params.get("kind") in ("internship", "job"):
+        qs = qs.filter(internship__kind=request.query_params["kind"])
     paginator = StandardPagination()
     page = paginator.paginate_queryset(qs, request)
     applied = set(student.applications.values_list("internship_id", flat=True))

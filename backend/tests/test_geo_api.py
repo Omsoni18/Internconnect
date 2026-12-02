@@ -57,91 +57,35 @@ class GeoTests(BaseTestCase):
         with mock.patch("urllib.request.urlopen", side_effect=OSError("down")):
             self.assertEqual(self.client.get(self.url("/geo/route/?from=12.97,77.59&to=12.8,77.6")).status_code, 503)
 
+    def test_alternatives_and_no_google_modes(self):
+        alt = json.loads(json.dumps(OSRM))
+        second = dict(alt["routes"][0], distance=6100.0, duration=1010.0)
+        alt["routes"].append(second)
+        with fake(alt) as m:
+            d = self.client.get(self.url("/geo/route/?from=12.97,77.59&to=12.93,77.62&mode=car")).json()
+        self.assertIn("alternatives=2", m.call_args[0][0].full_url)
+        self.assertEqual([a["distance_m"] for a in d["alternatives"]], [6100])
+        self.assertNotIn("live_traffic", d)
+        for mode in ("transit", "two_wheeler"):
+            self.assertEqual(self.client.get(self.url(f"/geo/route/?from=12.97,77.59&to=12.93,77.62&mode={mode}")).status_code, 400)
+        self.assertNotIn("google_routes", self.client.get(self.url("/auth/config/")).json())
 
-GOOGLE = {"routes": [{"distanceMeters": 7400, "duration": "1860s",
-          "polyline": {"geoJsonLinestring": {"type": "LineString", "coordinates": [[77.59, 12.97], [77.62, 12.93]]}},
-          "legs": [{"steps": [
-              {"distanceMeters": 300, "staticDuration": "240s", "travelMode": "WALK",
-               "navigationInstruction": {"instructions": "Walk to MG Road Metro"}},
-              {"distanceMeters": 6800, "staticDuration": "1380s", "travelMode": "TRANSIT",
-               "transitDetails": {"headsign": "Whitefield", "stopCount": 5,
-                                  "stopDetails": {"departureStop": {"name": "MG Road"}, "arrivalStop": {"name": "Indiranagar"}},
-                                  "transitLine": {"nameShort": "Purple Line", "color": "#800080", "vehicle": {"type": "SUBWAY"}}}},
-              {"distanceMeters": 300, "staticDuration": "240s", "travelMode": "WALK", "navigationInstruction": {}},
-          ]}]}]}
+    def test_search_leans_to_gujarat_without_location(self):
+        with fake(PHOTON) as m:
+            self.client.get(self.url("/geo/search/?q=dabhoi"))
+        url = m.call_args[0][0].full_url
+        self.assertIn("lat=22.6", url)
+        self.assertIn("location_bias_scale", url)
+        with fake(PHOTON) as m:
+            self.client.get(self.url("/geo/search/?q=dabhoi&near=12.97,77.59"))
+        self.assertIn("lat=12.97", m.call_args[0][0].full_url)
 
-
-class TransitTests(BaseTestCase):
-    def test_disabled_without_key(self):
-        self.assertFalse(self.client.get(self.url("/auth/config/")).json()["transit_directions"])
-        r = self.client.get(self.url("/geo/route/?from=12.97,77.59&to=12.93,77.62&mode=transit"))
-        self.assertEqual(r.status_code, 400)
-
-    def test_transit_with_key(self):
-        from django.test import override_settings
-        with override_settings(GOOGLE_MAPS_API_KEY="server-key"), fake(GOOGLE) as m:
-            self.assertTrue(self.client.get(self.url("/auth/config/")).json()["transit_directions"])
-            r = self.client.get(self.url("/geo/route/?from=12.97,77.59&to=12.93,77.62&mode=transit"))
-        self.assertEqual(r.status_code, 200, r.content)
-        d = r.json()
-        self.assertEqual((d["mode"], d["duration_s"], d["distance_m"]), ("transit", 1860, 7400))
-        self.assertEqual(d["steps"][1]["instruction"],
-                         "Take metro Purple Line towards Whitefield from MG Road to Indiranagar (5 stops)")
-        self.assertEqual(d["steps"][0]["instruction"], "Walk to MG Road Metro")
-        req = m.call_args[0][0]
-        self.assertEqual(req.get_header("X-goog-api-key"), "server-key")
-        self.assertIn("transitDetails", req.get_header("X-goog-fieldmask"))
-
-
-GOOGLE_DRIVE = {"routes": [{"distanceMeters": 9100, "duration": "1500s", "staticDuration": "1200s",
-                "polyline": {"geoJsonLinestring": {"type": "LineString", "coordinates": [[77.59, 12.97], [77.62, 12.93]]}},
-                "legs": [{"steps": [
-                    {"distanceMeters": 500, "staticDuration": "60s",
-                     "navigationInstruction": {"maneuver": "DEPART", "instructions": "Head south on MG Road"}},
-                    {"distanceMeters": 8600, "staticDuration": "1140s",
-                     "navigationInstruction": {"maneuver": "TURN_SLIGHT_LEFT", "instructions": "Slight left onto Hosur Road"}},
-                ]}]}]}
-
-
-class GoogleRoadTests(BaseTestCase):
-    def test_car_and_two_wheeler_use_google_with_traffic(self):
-        import json as _json
-
-        from django.test import override_settings
-        for mode, travel in (("car", "DRIVE"), ("two_wheeler", "TWO_WHEELER")):
-            with override_settings(GOOGLE_MAPS_API_KEY="k"), fake(GOOGLE_DRIVE) as m:
-                r = self.client.get(self.url(f"/geo/route/?from=12.97,77.59&to=12.93,77.62&mode={mode}"))
-            self.assertEqual(r.status_code, 200, r.content)
-            d = r.json()
-            self.assertEqual((d["mode"], d["duration_s"], d["traffic_delay_s"], d["live_traffic"]), (mode, 1500, 300, True))
-            self.assertEqual(d["steps"][1]["modifier"], "turn slight left")
-            self.assertEqual(d["steps"][-1]["type"], "arrive")
-            sent = _json.loads(m.call_args[0][0].data)
-            self.assertEqual((sent["travelMode"], sent["routingPreference"]), (travel, "TRAFFIC_AWARE"))
-
-    def test_without_key_car_uses_osrm_and_two_wheeler_is_unavailable(self):
-        with fake(OSRM) as m:
-            self.assertEqual(self.client.get(self.url("/geo/route/?from=12.97,77.59&to=12.93,77.62&mode=car")).status_code, 200)
-        self.assertIn("routed-car", m.call_args[0][0].full_url)
-        self.assertEqual(self.client.get(self.url("/geo/route/?from=12.97,77.59&to=12.93,77.62&mode=two_wheeler")).status_code, 400)
-
-
-class GoogleFallbackTests(BaseTestCase):
-    def test_bad_key_falls_back_to_free_router_for_road_modes(self):
-        import urllib.error
-
-        from django.test import override_settings
-
-        def fake_open(req, timeout=0):
-            url = getattr(req, "full_url", req)
-            if "googleapis" in url:
-                raise urllib.error.HTTPError(url, 403, "API key not valid", {}, io.BytesIO(b"{}"))
-            return io.BytesIO(json.dumps(OSRM).encode())
-
-        with override_settings(GOOGLE_MAPS_API_KEY="demo-key"), mock.patch("urllib.request.urlopen", side_effect=fake_open):
-            r = self.client.get(self.url("/geo/route/?from=12.97,77.59&to=12.93,77.62&mode=two_wheeler"))
-            self.assertEqual(r.status_code, 200, r.content)
-            self.assertEqual((r.json()["mode"], r.json()["fallback"]), ("two_wheeler", True))
-            r = self.client.get(self.url("/geo/route/?from=12.97,77.59&to=12.93,77.62&mode=car"))
-            self.assertEqual(r.status_code, 200)
-            self.assertEqual(self.client.get(self.url("/geo/route/?from=12.97,77.59&to=12.93,77.62&mode=transit")).status_code, 503)
+    def test_reverse_geocode(self):
+        payload = {"features": [{"geometry": {"coordinates": [73.18, 22.31]}, "properties": {
+            "name": "Alkapuri", "city": "Vadodara", "state": "Gujarat", "postcode": "390007"}}]}
+        with fake(payload) as m:
+            r = self.client.get(self.url("/geo/reverse/?at=22.31,73.18"))
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()["result"]["city"], "Vadodara")
+        self.assertIn("/reverse?lat=22.31", m.call_args[0][0].full_url)
+        self.assertEqual(self.client.get(self.url("/geo/reverse/?at=51.5,-0.1")).status_code, 400)

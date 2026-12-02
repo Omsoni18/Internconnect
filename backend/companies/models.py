@@ -29,6 +29,7 @@ class CompanyProfile(UUIDModel):
     logo = models.ImageField(upload_to=RandomFilename("companies/logos"), blank=True, validators=[validate_image])
     cover_image = models.ImageField(upload_to=RandomFilename("companies/covers"), blank=True)
     tagline = models.CharField(max_length=160, blank=True)
+    specialization = models.CharField(max_length=200, blank=True, help_text="e.g. Fintech APIs, Corporate law, Hospital pharmacy")
     description = models.TextField(max_length=5000, blank=True)
     industry = models.ForeignKey(
         "internships.Category", on_delete=models.SET_NULL, null=True, blank=True, related_name="companies"
@@ -47,7 +48,13 @@ class CompanyProfile(UUIDModel):
         default=False, help_text="Show the street address on the public page and map (used for directions).")
     contact_name = models.CharField(max_length=120, blank=True)
     contact_phone = models.CharField(max_length=16, blank=True)
+    public_email = models.EmailField(blank=True, help_text="Shown publicly for candidate questions")
+    public_phone = models.CharField(max_length=16, blank=True)
     linkedin_url = models.URLField(blank=True)
+    twitter_url = models.URLField(blank=True)
+    instagram_url = models.URLField(blank=True)
+    facebook_url = models.URLField(blank=True)
+    youtube_url = models.URLField(blank=True)
     is_verified = models.BooleanField(default=False, db_index=True)
     is_suspended = models.BooleanField(default=False, db_index=True)
 

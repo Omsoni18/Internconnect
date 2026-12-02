@@ -10,6 +10,7 @@ Usage:
   E2E_ADMIN_EMAIL=... E2E_ADMIN_PASSWORD=... python e2e/test_e2e.py
 """
 import glob
+import json
 import os
 import re
 import struct
@@ -100,11 +101,18 @@ def latest_otp(phone_e164):
     raise AssertionError("OTP not found in API log")
 
 
+OFFLINE_STYLE = json.dumps({"version": 8, "sources": {}, "layers": [
+    {"id": "bg", "type": "background", "paint": {"background-color": "#e8ecf1"}}]})
+
+
 def new_page(browser, mobile=False):
     ctx = browser.new_context(
         viewport={"width": 390, "height": 844} if mobile else {"width": 1366, "height": 900},
         device_scale_factor=2 if mobile else 1, is_mobile=mobile,
     )
+    # Serve a tiny offline map style so map behaviour (camera moves, pin drops) doesn't depend on
+    # the public tile CDN being reachable from the test runner.
+    ctx.route("https://tiles.openfreemap.org/**", lambda r: r.fulfill(status=200, content_type="application/json", body=OFFLINE_STYLE))
     page = ctx.new_page()
     page.set_default_timeout(15000)
     PAGES.append(page)
@@ -400,6 +408,7 @@ def main():
             s.goto(f"{BASE}/internships?q=analyst+{RUN}")
             s.get_by_role("link", name=LISTING).click()
             s.get_by_role("link", name=COMPANY_NAME).first.click()
+            s.get_by_role("navigation", name="Company sections").get_by_role("button", name=re.compile("Reviews")).click()
             s.get_by_role("button", name="Write a review").click()
             s.get_by_role("radiogroup", name="Overall rating").get_by_role("radio", name="5 stars").click()
             s.get_by_role("radiogroup", name="Mentorship & guidance").get_by_role("radio", name="4 stars").click()
@@ -408,7 +417,7 @@ def main():
             s.get_by_role("button", name="Post review").click()
             expect(s.get_by_text("Great mentors")).to_be_visible()
             expect(s.locator(".assoc-selected").first).to_contain_text("Selected")
-            c.goto(f"{BASE}/companies/{s.url.rstrip('/').split('/')[-1]}")
+            c.goto(f"{BASE}/companies/{s.url.split('?')[0].rstrip('/').split('/')[-1]}?tab=reviews")
             c.get_by_role("button", name="Reply publicly").click()
             c.get_by_label("Reply").fill("Thank you Priya - it was great having you!")
             c.get_by_role("button", name="Post reply").click()
@@ -427,6 +436,7 @@ def main():
             c.get_by_label("Office name").fill("Andheri office")
             c.locator("#offices").get_by_label("City").select_option(label="Mumbai, Maharashtra")
             c.locator("#offices").get_by_label("Address").fill("Andheri East, Mumbai 400069")
+            c.wait_for_timeout(1200)  # the pin map glides to the chosen city first
             c.locator("#offices .pin-picker").click(position={"x": 200, "y": 150})
             c.get_by_role("button", name="Add office", exact=True).last.click()
             toast(c, "Office added")
@@ -453,6 +463,40 @@ def main():
             expect(s).to_have_url(re.compile("/applications/"))
             c.goto(f"{BASE}/company/applications?kind=job")
             expect(c.get_by_role("row", name=re.compile(job))).to_contain_text("Priya Sharma")
+        _()
+
+        @step("Student finds nearby jobs (PostGIS radius), browses the company tabs and offices; company pauses the job")
+        def _():
+            job = f"Junior Business Analyst {RUN}"
+            # Exact-point search: Mumbai city centre, 100 km. The job is at the Andheri office.
+            s.goto(f"{BASE}/jobs?near_point=19.076,72.877&distance=100&q={RUN}")
+            expect(s.get_by_text("1 job found")).to_be_visible()
+            expect(s.get_by_text("distances from your location")).to_be_visible()
+            s.goto(f"{BASE}/jobs?near_point=28.61,77.21&distance=25&q={RUN}")  # New Delhi: too far
+            expect(s.get_by_text("No jobs match these filters")).to_be_visible()
+            s.goto(f"{BASE}/jobs?q={RUN}")
+            s.get_by_role("link", name=job).click()
+            expect(s.get_by_role("heading", name="How to apply")).to_be_visible()
+            s.get_by_role("link", name=re.compile(r"\W*View company$")).click()
+            nav = s.get_by_role("navigation", name="Company sections")
+            nav.get_by_role("button", name=re.compile("Jobs")).click()
+            expect(s.get_by_role("link", name=job)).to_be_visible()
+            nav.get_by_role("button", name=re.compile("Locations")).click()
+            expect(s.get_by_text("Andheri office")).to_be_visible()
+            expect(s.get_by_role("link", name=job)).to_be_visible()  # role listed under its office
+            nav.get_by_role("button", name=re.compile("Reviews")).click()
+            expect(s.get_by_text("Great mentors")).to_be_visible()
+            shot(s, "12-company-locations-tab")
+            c.goto(f"{BASE}/company/jobs")
+            c.get_by_role("row", name=re.compile(job)).get_by_role("button", name="Pause").click()
+            toast(c, "Listing paused")
+            s.goto(f"{BASE}/jobs?q={RUN}")
+            expect(s.get_by_text("No jobs match these filters")).to_be_visible()
+            c.get_by_role("row", name=re.compile(job)).get_by_role("button", name="Resume").click()
+            toast(c, "Listing is live again")
+            c.goto(f"{BASE}/company/analytics")
+            expect(c.get_by_role("heading", name="Recruiting analytics")).to_be_visible()
+            expect(c.get_by_role("row", name=re.compile(job))).to_be_visible()
         _()
 
         @step("Password reset by email, then sign in with the new password")

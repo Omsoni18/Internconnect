@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, Fragment } from "react";
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { CheckField, FormError, MultiCheck, SelectField, SubmitButton, TextArea, TextField } from "../../components/fields";
 import { internshipPath } from "../../components/InternshipCard";
@@ -153,11 +153,17 @@ export function Resumes() {
 export function Saved() {
   useDocumentTitle("Saved internships");
   const [query, update] = useQueryState();
-  const { data, reload } = useApi<Paginated<any>>("/student/saved/", { page: query.page });
+  const { data, reload } = useApi<Paginated<any>>("/student/saved/", { page: query.page, kind: query.kind });
   if (!data) return <Loading />;
   return (
     <>
-      <h1 className="h3 mb-4">Saved internships &amp; jobs</h1>
+      <h1 className="h3 mb-3">Saved internships &amp; jobs</h1>
+      <div className="kind-switch mb-3" role="tablist">
+        {[["", "All"], ["internship", "Internships"], ["job", "Jobs"]].map(([k, l]) => (
+          <button key={k} type="button" role="tab" aria-selected={(query.kind || "") === k} className={(query.kind || "") === k ? "active" : ""} onClick={() => update({ kind: k })}>{l}</button>
+        ))}
+      </div>
+
       {data.results.length ? (
         <>
           <div className="card">
@@ -191,7 +197,8 @@ export function Apply() {
   const { data: i, error } = useApi<any>(`/internships/${id}/`);
   const { data: resumes } = useApi<Resume[]>("/student/resumes/");
   const { data: profile } = useApi<any>("/student/profile/");
-  const f = useForm({ resume: "", cover_letter: "", availability: "", confirm: false });
+  const f = useForm<{ resume: string; cover_letter: string; availability: string; confirm: boolean; branch: string; answers: string[] }>(
+    { resume: "", cover_letter: "", availability: "", confirm: false, branch: "", answers: [] });
   useDocumentTitle(i ? `Apply: ${i.title}` : "Apply");
   useEffect(() => {
     if (resumes?.length && !f.values.resume) f.set("resume", (resumes.find((r) => r.is_default) || resumes[0]).id);
@@ -216,7 +223,10 @@ export function Apply() {
             e.preventDefault();
             if (!f.values.confirm) return f.setErrors({ confirm: "Please confirm before submitting." });
             try {
-              const app = await f.submit((v) => api("/applications/", { body: { internship: id, resume: v.resume, cover_letter: v.cover_letter, availability: v.availability } }));
+              const app = await f.submit((v) => api("/applications/", { body: {
+                internship: id, resume: v.resume, cover_letter: v.cover_letter, availability: v.availability,
+                branch: v.branch || null, answers: (i.questions || []).map((_: string, k: number) => v.answers[k] || ""),
+              } }));
               toast(`Application sent to ${i.company.name}. Good luck!`);
               nav(`/applications/${app.id}`);
             } catch { /* inline */ }
@@ -235,6 +245,25 @@ export function Apply() {
               {f.errors.resume && <div className="invalid-feedback d-block">{f.errors.resume}</div>}
               <div className="form-text"><Link to={`/student/resumes?next=${encodeURIComponent(`/internships/${id}/apply`)}`}>Upload a different resume</Link></div>
             </fieldset>
+            {(i.offices?.length || 0) > 1 && (
+              <fieldset className="mb-3">
+                <legend className="form-label fs-6">Which office would you like to work at? <span className="req">*</span></legend>
+                <div className="d-grid gap-2">
+                  {i.offices.map((o: any) => (
+                    <label key={o.id} className="d-flex align-items-center gap-2 border rounded-3 p-2 px-3 cursor-pointer">
+                      <input type="radio" className="form-check-input m-0" name="branch" checked={f.values.branch === o.id} onChange={() => f.set("branch", o.id)} />
+                      <span><b>{o.name}</b><small className="d-block text-muted">{o.address}, {o.city_name}</small></span>
+                    </label>
+                  ))}
+                </div>
+                {f.errors.branch && <div className="invalid-feedback d-block">{f.errors.branch}</div>}
+              </fieldset>
+            )}
+            {(i.questions || []).map((q: string, k: number) => (
+              <TextArea key={k} label={q} required rows={3} maxLength={1500} value={f.values.answers[k] || ""}
+                onChange={(v) => { const a = [...f.values.answers]; a[k] = v; f.set("answers", a); }}
+                error={k === 0 ? f.errors.answers : undefined} />
+            ))}
             <TextArea label="Cover letter" value={f.values.cover_letter} onChange={(v) => f.set("cover_letter", v)} rows={6} maxLength={3000} placeholder="Why are you a good fit for this role?" error={f.errors.cover_letter} />
             <TextField label="When can you join?" value={f.values.availability} onChange={(v) => f.set("availability", v)} maxLength={200} placeholder="e.g. Immediately / From 1 June" />
             <CheckField label="I confirm the information in my profile and resume is accurate." checked={f.values.confirm} onChange={(v) => f.set("confirm", v)} error={f.errors.confirm} />
@@ -252,17 +281,23 @@ export function MyApplications() {
   useDocumentTitle("My applications");
   const { meta } = useMeta();
   const [query, update] = useQueryState();
-  const { data } = useApi<Paginated<any>>("/applications/", { status: query.status, page: query.page });
+  const { data } = useApi<Paginated<any>>("/applications/", { status: query.status, page: query.page, kind: query.kind });
   const tabs = [{ value: "", label: "All" }, { value: "active", label: "Active" }, ...(meta?.choices.application_status || [])];
   return (
     <>
       <h1 className="h3 mb-3">My applications</h1>
+      <div className="kind-switch mb-3" role="tablist">
+        {[["", "All"], ["internship", "Internships"], ["job", "Jobs"]].map(([k, l]) => (
+          <button key={k} type="button" role="tab" aria-selected={(query.kind || "") === k} className={(query.kind || "") === k ? "active" : ""} onClick={() => update({ kind: k })}>{l}</button>
+        ))}
+      </div>
+
       <PillTabs items={tabs} value={query.status || ""} onChange={(v) => update({ status: v })} />
       <div className="card">
         {!data ? <Loading /> : data.results.length ? data.results.map((a) => (
           <Link key={a.id} className="list-row text-decoration-none text-reset flex-wrap" to={`/applications/${a.id}`}>
             <LogoBox src={a.internship.company_logo} name={a.internship.company_name} />
-            <div className="flex-grow-1 min-w-0"><div className="fw-semibold text-truncate">{a.internship.title}</div><div className="small text-muted">{a.internship.company_name} · {a.internship.location} · Applied {fmtDate(a.created_at)}</div></div>
+            <div className="flex-grow-1 min-w-0"><div className="fw-semibold text-truncate">{a.internship.title}{a.internship.kind === "job" && <span className="chip chip-orange ms-2">Job</span>}</div><div className="small text-muted">{a.internship.company_name} · {a.internship.location} · Applied {fmtDate(a.created_at)}</div></div>
             <StatusBadge status={a.status} label={a.status_label} /><i className="bi bi-chevron-right text-muted" />
           </Link>
         )) : <Empty icon="send" title="No applications here" text="Applications you submit will be tracked here." action={<Link className="btn btn-accent" to="/internships">Find internships</Link>} />}
@@ -316,7 +351,9 @@ export function ApplicationDetail() {
           <div className="card"><div className="card-header">Your application</div><div className="card-body">
             <dl className="row mb-0 small">
               <dt className="col-sm-4">Resume</dt><dd className="col-sm-8"><button className="btn btn-link btn-sm p-0" onClick={() => downloadFile(`/resumes/${a.resume}/download/`, "resume").catch((e) => toast(e.message, "danger"))}>{a.resume_title}</button></dd>
+              {a.branch_name && <><dt className="col-sm-4">Office</dt><dd className="col-sm-8">{a.branch_name}</dd></>}
               <dt className="col-sm-4">Availability</dt><dd className="col-sm-8">{a.availability || "-"}</dd>
+              {a.answers?.map((x: any, k: number) => <Fragment key={k}><dt className="col-sm-4">{x.question}</dt><dd className="col-sm-8 text-pre-line">{x.answer}</dd></Fragment>)}
               <dt className="col-sm-4">Cover letter</dt><dd className="col-sm-8 text-pre-line">{a.cover_letter || "-"}</dd>
             </dl>
             {a.is_active && (

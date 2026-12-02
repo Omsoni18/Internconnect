@@ -35,7 +35,11 @@ class JobsAndBranchesTests(BaseTestCase):
         self.assertEqual(self.branch().status_code, 400)  # duplicate name
         self.assertEqual(self.branch(name="London", latitude="51.5", longitude="-0.1").status_code, 400)
         self.assertEqual(len(self.client.get(self.url("/company/branches/")).json()["results"]), 1)
-        r = self.client.patch(self.url(f"/company/branches/{bid}/"), {"city": self.pune.id}, format="json")
+        # Moving the office to another city needs a pin in that city (pins must be within 75 km).
+        self.assertEqual(self.client.patch(self.url(f"/company/branches/{bid}/"), {"city": self.pune.id}, format="json").status_code, 400)
+        self.assertEqual(self.branch(name="Mis-tapped", city=self.mumbai.id, latitude="22.87", longitude="71.43").status_code, 400)
+        r = self.client.patch(self.url(f"/company/branches/{bid}/"), {"city": self.pune.id, "latitude": "18.52",
+                                                                       "longitude": "73.86"}, format="json")
         self.assertEqual(r.json()["city"], self.pune.id)
         other = self.make_company("hr@other.in", "Other Co")
         self.login(other)

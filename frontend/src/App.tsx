@@ -134,6 +134,8 @@ const router = createBrowserRouter([
               { path: "/company/applications", element: lazyPage(company, "Applicants") },
               { path: "/company/applications/:id", element: lazyPage(company, "ApplicantDetail") },
               { path: "/company/interviews", element: lazyPage(company, "CompanyInterviews") },
+              { path: "/company/reviews", element: lazyPage(company, "CompanyReviewsPage") },
+              { path: "/company/analytics", element: lazyPage(company, "CompanyAnalytics") },
               { path: "/company/interviews/:id/edit", element: lazyPage(company, "InterviewEdit") },
             ],
           },

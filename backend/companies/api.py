@@ -1,6 +1,7 @@
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.db.models import Avg, Count, Q
+from django.db.models import Avg, Count, Exists, OuterRef, Q, Subquery
+from django.db.models.functions import Coalesce
 from django.http import Http404
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -49,7 +50,8 @@ class CompanyProfileSerializer(serializers.ModelSerializer):
         fields = ["id", "name", "slug", "logo", "cover_image", "tagline", "description", "industry", "industry_name", "website",
                   "company_size", "size_label", "founded_year", "city", "city_name", "address", "contact_name",
                   "contact_phone", "linkedin_url", "latitude", "longitude", "address_public", "is_verified",
-                  "is_suspended"]
+                  "is_suspended", "specialization", "public_email", "public_phone", "twitter_url", "instagram_url",
+                  "facebook_url", "youtube_url"]
         read_only_fields = ["slug", "is_verified", "is_suspended"]
 
     def get_logo(self, obj):
@@ -219,6 +221,40 @@ def dashboard(request):
 
 
 @api_view(["GET"])
+@permission_classes([IsCompany])
+def analytics(request):
+    """Recruiting analytics for the signed-in company: funnel, weekly applications, per-listing performance."""
+    from datetime import timedelta
+
+    from django.db.models.functions import TruncWeek
+    cp = _company(request)
+    apps = Application.objects.filter(internship__company=cp)
+    funnel = {s: apps.filter(status=s).count() for s in Application.Status.values}
+    reached = {  # how many ever reached each stage (from the status history)
+        s: apps.filter(history__to_status=s).distinct().count()
+        for s in ("applied", "shortlisted", "interview", "selected")
+    }
+    since = timezone.now() - timedelta(weeks=12)
+    weekly = (apps.filter(created_at__gte=since).annotate(week=TruncWeek("created_at")).values("week")
+              .annotate(n=Count("id")).order_by("week"))
+    listings = (cp.internships.annotate(n_apps=Count("applications", distinct=True),
+                                         n_short=Count("applications", filter=Q(applications__status__in=[
+                                             "shortlisted", "interview", "selected"]), distinct=True))
+                .order_by("-published_at", "-created_at")[:50])
+    from .reviews import summary
+    return Response({
+        "funnel": funnel,
+        "reached": reached,
+        "weekly": [{"week": w["week"].date().isoformat(), "applications": w["n"]} for w in weekly],
+        "listings": [{"id": str(i.id), "title": i.title, "kind": i.kind, "status": i.status, "views": i.views_count,
+                      "applications": i.n_apps, "shortlisted": i.n_short,
+                      "conversion": round(100 * i.n_apps / i.views_count, 1) if i.views_count else None}
+                     for i in listings],
+        "reviews": summary(cp),
+    })
+
+
+@api_view(["GET"])
 @permission_classes([AllowAny])
 def public_profile(request, slug):
     cp = get_object_or_404(CompanyProfile.objects.select_related("city", "industry", "user"), slug=slug)
@@ -236,7 +272,21 @@ def public_profile(request, slug):
     if not cp.address_public:
         data["address"] = ""
     data["location"] = map_location(cp)
-    data["branches"] = [_branch(b) for b in cp.branches.select_related("city")]
+    branches = cp.branches.select_related("city")
+    near = None
+    if request.query_params.get("near"):
+        from core.spatial import DistanceKm, field_point, parse_point, point
+        try:
+            near = parse_point(request.query_params["near"])
+        except ValueError as exc:
+            raise ValidationError({"near": str(exc)})
+        branches = branches.annotate(distance_km=DistanceKm(field_point(), point(*near)))
+        hq = map_location(cp)
+        if hq:
+            data["distance_km"] = round(CompanyProfile.objects.filter(pk=cp.pk).annotate(
+                d=DistanceKm(field_point() if hq["precise"] else field_point("city__"), point(*near)))
+                .values_list("d", flat=True).first(), 2)
+    data["branches"] = [_branch(b) for b in branches]
     data["photos"] = [_photo(p) for p in cp.photos.all()]
     data["review_count"] = cp.reviews.filter(is_visible=True).count()
     from .reviews import summary
@@ -276,14 +326,35 @@ def map_location(cp):
     return None
 
 
+def _geo_params(request, bbox_max_area=None):
+    """Parse the shared geographic filters: near=lat,lng (+ radius_km) and bbox=w,s,e,n."""
+    from core.spatial import parse_point, parse_radius
+    qp = request.query_params
+    near = radius = bbox = None
+    if qp.get("near"):
+        try:
+            near = parse_point(qp["near"])
+            radius = parse_radius(qp.get("radius_km"))
+        except ValueError as exc:
+            raise ValidationError({"near": str(exc)})
+    if qp.get("bbox"):
+        bbox = _bbox(request, max_area=bbox_max_area)
+    return near, radius, bbox
+
+
 @api_view(["GET"])
 @permission_classes([AllowAny])
 def map_companies(request):
     """Verified, active companies with a location, for the public map.
 
     Filters: q (company name / tagline), category (slug of an open listing's category),
-    hiring=1 (only companies with live internships), city (id).
+    hiring=1 (only companies with live internships), kind, city (id).
+    Geographic (PostGIS, index-assisted): near=lat,lng orders nearest-first by the closest
+    office (headquarters or any branch) and adds distance_km; radius_km=5..250 keeps only
+    companies with an office within that distance; bbox=w,s,e,n keeps those with an office
+    in the visible map area. At most ``limit`` (default 500) rows; ``truncated`` says more exist.
     """
+    from core.spatial import DistanceKm, DWithin, InEnvelope, field_point, nearest, point
     live = Internship.objects.live()
     qs = (CompanyProfile.objects
           .filter(is_verified=True, is_suspended=False, user__is_active=True)
@@ -310,7 +381,28 @@ def map_companies(request):
     elif kind == "internship":
         qs = qs.filter(id__in=live.filter(kind="internship").values("company_id"))
 
-    companies = list(qs.order_by("-open_count", "name")[:1000])
+    near, radius, bbox = _geo_params(request)
+    hq, city_pt = field_point(), field_point("city__")
+    branch_of = CompanyBranch.objects.filter(company=OuterRef("pk"))
+    if near:
+        o = point(*near)
+        branch_km = Subquery(branch_of.annotate(d=DistanceKm(field_point(), o)).order_by("d").values("d")[:1])
+        # Headquarters pin, else the city centre (companies without an exact pin), else nearest branch.
+        qs = qs.annotate(distance_km=nearest(Coalesce(DistanceKm(hq, o), DistanceKm(city_pt, o)), branch_km))
+        if radius:
+            qs = qs.filter(Q(DWithin(hq, o, radius)) | Q(latitude__isnull=True) & Q(DWithin(city_pt, o, radius))
+                           | Q(Exists(branch_of.filter(DWithin(field_point(), o, radius)))))
+    if bbox:
+        qs = qs.filter(Q(InEnvelope(hq, *bbox)) | Q(latitude__isnull=True) & Q(InEnvelope(city_pt, *bbox))
+                       | Q(Exists(branch_of.filter(InEnvelope(field_point(), *bbox)))))
+    try:
+        limit = max(1, min(int(request.query_params.get("limit", 500)), 1000))
+    except ValueError:
+        limit = 500
+    order = ["distance_km", "name"] if near else ["-open_count", "name"]
+    companies = list(qs.order_by(*order)[: limit + 1])
+    truncated = len(companies) > limit
+    companies = companies[:limit]
     top = {}
     for i in (live.filter(company__in=companies).select_related("category", "branch")
               .order_by("company_id", "kind", "-published_at")):
@@ -327,7 +419,10 @@ def map_companies(request):
         if len(lst) < 6:
             lst.append(media_url(ph.image))
     branches = {}
-    for b in CompanyBranch.objects.filter(company__in=companies).select_related("city"):
+    bqs = CompanyBranch.objects.filter(company__in=companies).select_related("city")
+    if near:
+        bqs = bqs.annotate(distance_km=DistanceKm(field_point(), point(*near)))
+    for b in bqs:
         branches.setdefault(b.company_id, []).append(_branch(b))
     results = []
     for cp in companies:
@@ -346,9 +441,10 @@ def map_companies(request):
             "average_rating": round(cp.rating, 2) if cp.rating is not None else None,
             "review_count": cp.review_count,
             "internships": top.get(cp.id, []),
+            "distance_km": round(cp.distance_km, 2) if near and cp.distance_km is not None else None,
         })
     from accounts.api import _public_cache
-    return _public_cache(Response({"count": len(results), "results": results}), 60)
+    return _public_cache(Response({"count": len(results), "results": results, "truncated": truncated}), 60)
 
 
 # ------------------------------------------------------------------ unclaimed real offices (OpenStreetMap)
@@ -364,7 +460,7 @@ def _place(p, detail=False):
     return d
 
 
-def _bbox(request):
+def _bbox(request, max_area=4):
     raw = request.query_params.get("bbox", "")
     try:
         w, s, e, n = (float(x) for x in raw.split(","))
@@ -372,7 +468,7 @@ def _bbox(request):
         raise ValidationError({"bbox": "Use bbox=west,south,east,north."})
     if not (-180 <= w < e <= 180 and -90 <= s < n <= 90):
         raise ValidationError({"bbox": "Invalid bounding box."})
-    if (e - w) * (n - s) > 4:  # roughly a 200 km square: keep responses small
+    if max_area and (e - w) * (n - s) > max_area:  # 4 sq. degrees ~ a 200 km square: keep responses small
         raise ValidationError({"bbox": "Zoom in to see more companies."})
     return w, s, e, n
 
@@ -380,11 +476,23 @@ def _bbox(request):
 @api_view(["GET"])
 @permission_classes([AllowAny])
 def places_map(request):
-    """Real offices (not on InternConnect yet) inside the visible map area."""
-    w, s, e, n = _bbox(request)
-    qs = (CompanyPlace.objects.filter(is_hidden=False, claimed_by__isnull=True,
-                                      longitude__gte=w, longitude__lte=e, latitude__gte=s, latitude__lte=n)
-          .select_related("category", "city"))
+    """Real offices (not on InternConnect yet) inside the visible map area (bbox), or within
+    radius_km of near=lat,lng. Both filters use the PostGIS index."""
+    from core.spatial import DistanceKm, DWithin, InEnvelope, field_point, point
+    near, radius, bbox = _geo_params(request, bbox_max_area=4)
+    if not bbox and not (near and radius):
+        raise ValidationError({"bbox": "Use bbox=west,south,east,north or near=lat,lng&radius_km=."})
+    if near and radius and radius > 50 and not bbox:
+        raise ValidationError({"radius_km": "Zoom in: other offices are listed within 50 km."})
+    qs = CompanyPlace.objects.filter(is_hidden=False, claimed_by__isnull=True).select_related("category", "city")
+    geog = field_point()
+    if bbox:
+        qs = qs.filter(InEnvelope(geog, *bbox))
+    if near:
+        o = point(*near)
+        qs = qs.annotate(distance_km=DistanceKm(geog, o)).order_by("distance_km")
+        if radius:
+            qs = qs.filter(DWithin(geog, o, radius))
     q = (request.query_params.get("q") or "").strip()[:80]
     if q:
         qs = qs.filter(Q(name__icontains=q) | Q(category__name__icontains=q))
@@ -392,8 +500,14 @@ def places_map(request):
         qs = qs.filter(category__slug=request.query_params["category"])
     limit = 1500
     rows = list(qs[: limit + 1])
+    out = []
+    for p in rows[:limit]:
+        d = _place(p)
+        if near:
+            d["distance_km"] = round(p.distance_km, 2)
+        out.append(d)
     from accounts.api import _public_cache
-    return _public_cache(Response({"results": [_place(p) for p in rows[:limit]], "truncated": len(rows) > limit}), 300)
+    return _public_cache(Response({"results": out, "truncated": len(rows) > limit}), 300)
 
 
 @api_view(["GET"])
@@ -428,8 +542,21 @@ def place_claim(request, pk):
 # ------------------------------------------------------------------ office branches
 
 def _branch(b):
-    return {"id": b.id, "name": b.name, "address": b.address, "city": b.city_id, "city_name": str(b.city),
-            "location": {"lat": float(b.latitude), "lng": float(b.longitude), "precise": True}}
+    d = {"id": b.id, "name": b.name, "address": b.address, "city": b.city_id, "city_name": str(b.city),
+         "location": {"lat": float(b.latitude), "lng": float(b.longitude), "precise": True}}
+    if getattr(b, "distance_km", None) is not None:
+        d["distance_km"] = round(b.distance_km, 2)
+    return d
+
+
+PIN_MAX_KM = 75  # an office pin must be within this distance of the city it's filed under
+
+
+def _km(lat1, lng1, lat2, lng2):
+    """Great-circle distance for validating one pin (no query needed)."""
+    from math import asin, cos, radians, sin, sqrt
+    h = sin(radians(lat2 - lat1) / 2) ** 2 + cos(radians(lat1)) * cos(radians(lat2)) * sin(radians(lng2 - lng1) / 2) ** 2
+    return 2 * 6371 * asin(sqrt(h))
 
 
 class BranchSerializer(serializers.ModelSerializer):
@@ -445,6 +572,9 @@ class BranchSerializer(serializers.ModelSerializer):
         if lat is None or lng is None or not (INDIA_BOUNDS[0] <= float(lat) <= INDIA_BOUNDS[2]
                                               and INDIA_BOUNDS[1] <= float(lng) <= INDIA_BOUNDS[3]):
             raise serializers.ValidationError({"latitude": "Drop the office pin on the map (inside India)."})
+        city = attrs.get("city", getattr(self.instance, "city", None))
+        if city is not None and _km(float(lat), float(lng), float(city.latitude), float(city.longitude)) > PIN_MAX_KM:
+            raise serializers.ValidationError({"latitude": f"The pin is far from {city.name}. Move it to the office, or pick the right city."})
         company = self.context["company"]
         name = attrs.get("name", getattr(self.instance, "name", ""))
         dup = CompanyBranch.objects.filter(company=company, name__iexact=name)

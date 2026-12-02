@@ -79,7 +79,7 @@ logout → refresh token blacklisted, cookie cleared
 | Audit | `AuditLog` records logins and failures, signups, verification and moderation decisions, status changes, resume downloads, exports and deactivations. |
 
 ## Search
-`internships/search.py`: a weighted `tsvector` (title A; skills, field and company B; city C; description D) is stored on each listing and GIN-indexed. Queries become prefix `tsquery`s (`data:* & anal:*`), OR-ed with `icontains` on title and company. Distance is Haversine in SQL from `core.City` coordinates. Remote listings get NULL distance and sort last. Signed-in students default to distances from their preferred or current city.
+`internships/search.py`: a weighted `tsvector` (title A; skills, field and company B; city C; description D) is stored on each listing and GIN-indexed. Queries become prefix `tsquery`s (`data:* & anal:*`), OR-ed with `icontains` on title and company. Distance is computed by PostGIS (`core/spatial.py`, GiST-indexed geography) to the listing's office: its branch, else the company's pinned headquarters in that city, else the city centre. Remote listings get NULL distance and sort last. `near_point=lat,lng` measures from an exact spot ("Use my location"). Signed-in students default to distances from their preferred or current city.
 
 ## Design system
 A strict 60/30/10 split:

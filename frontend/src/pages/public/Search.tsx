@@ -1,4 +1,6 @@
 import { useEffect, useState } from "react";
+import { useToast } from "../../components/toast";
+import { locateMe } from "../../lib/maps";
 import { Link } from "react-router-dom";
 import { MultiCheck, SelectField, TextField } from "../../components/fields";
 import InternshipCard from "../../components/InternshipCard";
@@ -7,7 +9,7 @@ import { useApi, useDocumentTitle, useQueryState } from "../../lib/hooks";
 import { useMeta } from "../../lib/meta";
 import type { InternshipCard as Card, Paginated } from "../../lib/types";
 
-const FILTER_KEYS = ["category", "skills", "company", "work_mode", "state", "city", "near", "distance", "paid",
+const FILTER_KEYS = ["category", "skills", "company", "work_mode", "state", "city", "near", "near_point", "distance", "paid",
   "stipend_min", "salary_min", "duration", "internship_type", "qualification", "experience", "deadline_within"];
 
 export default function Search({ kind = "internship" }: { kind?: "internship" | "job" }) {
@@ -21,6 +23,17 @@ export default function Search({ kind = "internship" }: { kind?: "internship" | 
   const [q, setQ] = useState(query.q || "");
   const [loc, setLoc] = useState(query.location || "");
   const [drawer, setDrawer] = useState(false);
+  const [locating, setLocating] = useState(false);
+  const toast = useToast();
+  // "Near me": your position (rounded to ~100 m) is sent once so the server can measure distances.
+  const nearMe = async () => {
+    setLocating(true);
+    try {
+      const p = await locateMe();
+      setDraft((d) => ({ ...d, near: "", near_point: `${p.lat.toFixed(3)},${p.lng.toFixed(3)}`, distance: d.distance || "25" }));
+    } catch (e: any) { toast(`${e.message} Choose a city instead.`, "danger"); }
+    finally { setLocating(false); }
+  };
   const cat = meta?.categories.find((c) => c.slug === query.category);
   useDocumentTitle(cat ? `${cat.name} ${noun}s` : isJob ? "Search jobs" : "Search internships");
 
@@ -50,7 +63,20 @@ export default function Search({ kind = "internship" }: { kind?: "internship" | 
         <hr />
         <SelectField label="State" value={draft.state} onChange={(v) => setDraft((d) => ({ ...d, state: v, city: "" }))} empty="Any state" options={(meta?.states || []).map((s) => ({ value: s, label: s }))} />
         <SelectField label="City" value={draft.city} onChange={set("city")} empty="Any city" options={cities} />
-        <SelectField label="Distance from" value={draft.near} onChange={set("near")} empty="Choose a city" options={allCities} />
+        {draft.near_point ? (
+          <div className="mb-3">
+            <div className="form-label">Distance from</div>
+            <div className="d-flex align-items-center gap-2"><span className="chip"><i className="bi bi-crosshair" />Your location</span>
+              <button type="button" className="btn btn-link btn-sm p-0" onClick={() => setDraft((d) => ({ ...d, near_point: "" }))}>Change</button></div>
+          </div>
+        ) : (
+          <>
+            <SelectField label="Distance from" value={draft.near} onChange={set("near")} empty="Choose a city" options={allCities} />
+            <button type="button" className="btn btn-outline-primary btn-sm w-100 mb-3 mt-n2" onClick={nearMe} disabled={locating}>
+              {locating ? <span className="spinner-border spinner-border-sm me-1" /> : <i className="bi bi-crosshair me-1" />}Use my location
+            </button>
+          </>
+        )}
         <SelectField label="Distance" value={draft.distance} onChange={set("distance")} empty="Any distance" options={ch.distance || []} />
         <hr />
         {isJob ? (

@@ -112,6 +112,8 @@ def company_reviews(request, slug):
             raise PermissionDenied("Sign in to write a review.")
         if not has_role(user, "student"):
             raise ValidationError({"detail": "Only students can review companies."})
+        from core import turnstile
+        turnstile.verify(request, "review")
         sp = user.student_profile
         assoc = association_for(sp, cp)
         if assoc is None:

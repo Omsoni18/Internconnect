@@ -105,6 +105,14 @@ export interface InternshipDetail extends InternshipCard {
   n_new?: number;
   category_id?: number;
   city_id?: number | null;
+  department?: string;
+  working_hours?: string;
+  learning_outcomes?: string;
+  questions?: string[];
+  show_recruiter?: boolean;
+  offices?: { id: string; name: string; address: string; city_name: string; location: { lat: number; lng: number; precise: boolean } }[];
+  location_ids?: string[];
+  recruiter?: { name: string; email: string } | null;
 }
 
 export interface Paginated<T> {

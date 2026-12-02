@@ -255,10 +255,16 @@ GOOGLE_OAUTH_CLIENT_ID = env("GOOGLE_OAUTH_CLIENT_ID", default="")
 # OpenStreetMap Overpass API used by `manage.py import_osm_places` (real offices for the map).
 OVERPASS_URL = env("OVERPASS_URL", default="https://overpass-api.de/api/interpreter")
 # Place search (Photon-compatible) and routing (OSRM-compatible; {mode} = car|bike|foot, {coords} = lng,lat;lng,lat).
+# Cloudflare Turnstile bot checks (signup, login after failures, password reset, OTP, reviews).
+TURNSTILE_SITE_KEY = env("TURNSTILE_SITE_KEY", default="")
+TURNSTILE_SECRET_KEY = env("TURNSTILE_SECRET_KEY", default="")
+TURNSTILE_LOGIN_AFTER_FAILURES = env.int("TURNSTILE_LOGIN_AFTER_FAILURES", default=2)
 GEOCODER_URL = env("GEOCODER_URL", default="https://photon.komoot.io/api/")
+REVERSE_GEOCODER_URL = env("REVERSE_GEOCODER_URL", default="https://photon.komoot.io/reverse")
+# "lat,lng" that search results lean toward when the user hasn't shared a location (Gujarat).
+GEOCODER_BIAS = env("GEOCODER_BIAS", default="22.6,72.6")
 # Optional: server-side Google Maps Platform key with only the Routes API enabled. Turns on
 # bus/metro/train directions ("Transit" tab). Never exposed to browsers.
-GOOGLE_MAPS_API_KEY = env("GOOGLE_MAPS_API_KEY", default="")
 ROUTER_URL = env("ROUTER_URL", default="https://routing.openstreetmap.de/routed-{mode}/route/v1/driving/{coords}")
 
 # ---------------------------------------------------------------- phone OTP / SMS

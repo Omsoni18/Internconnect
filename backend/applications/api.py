@@ -33,7 +33,10 @@ class StudentApplicationViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin
 
     def get_queryset(self):
         qs = Application.objects.filter(student=self.request.user.student_profile).select_related(
-            "internship__company", "internship__city", "internship__category", "resume")
+            "internship__company", "internship__city", "internship__category", "resume", "branch")
+        kind = self.request.query_params.get("kind")
+        if kind in ("internship", "job"):
+            qs = qs.filter(internship__kind=kind)
         st = self.request.query_params.get("status")
         if st == "active":
             qs = qs.filter(status__in=Application.ACTIVE_STATUSES)
@@ -61,8 +64,22 @@ class StudentApplicationViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin
         resume = Resume.objects.filter(pk=ser.validated_data["resume"], student=student).first()
         if resume is None:
             raise ValidationError({"resume": "Choose one of your resumes."})
+        # Multi-office roles: the student picks the office. Single-office roles default to it.
+        offices = internship.office_choices()
+        branch = None
+        if len(offices) > 1:
+            branch = next((b for b in offices if str(b.pk) == str(ser.validated_data.get("branch") or "")), None)
+            if branch is None:
+                raise ValidationError({"branch": "Choose the office you'd like to work at."})
+        elif offices:
+            branch = offices[0]
+        # Screening questions: one non-empty answer per question, in order.
+        answers = [a.strip() for a in ser.validated_data.get("answers", [])]
+        if len(answers) != len(internship.questions) or any(not a for a in answers):
+            raise ValidationError({"answers": "Please answer every question from the company."})
         app = services.apply(request, student, internship, resume, ser.validated_data.get("cover_letter", ""),
-                             ser.validated_data.get("availability", ""))
+                             ser.validated_data.get("availability", ""), branch=branch,
+                             answers=[{"question": q, "answer": a} for q, a in zip(internship.questions, answers)])
         return Response(self.get_serializer(app).data, status=201)
 
     @action(detail=True, methods=["post"])

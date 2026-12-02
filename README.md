@@ -7,7 +7,7 @@ internconnect/
 ├── frontend/   React 19 + Vite + TypeScript SPA        → deploy to Vercel
 ├── backend/    Django 5.2 + DRF JSON API + PostgreSQL  → deploy to Render or Railway
 ├── e2e/        Playwright end-to-end test (real browser, real API, real database)
-├── docs/       architecture, API, database, deployment
+├── docs/       architecture, API, database (ER diagram), deployment, maps, Cloudflare, testing, launch checklist
 ├── render.yaml                Render Blueprint (API + Postgres + daily cron)
 ├── docker-compose.yml         local Postgres + API
 └── .github/workflows/ci.yml   backend tests, frontend build, end-to-end test
@@ -41,9 +41,10 @@ Browser ──► https://your-app.vercel.app            (static React build)
 - Save, apply, track status, and confirm or reschedule interviews, with `.ics` calendar downloads.
 
 **Companies**
-- Profile and logo.
+- Profile with logo, cover, gallery, specialisation, public contacts, social links and multiple office branches pinned on a map.
 - Document-based verification (GSTIN/CIN, official email domain).
-- Listings: draft, publish, edit, close and delete.
+- Internships **and jobs** (full-time, part-time, contract, temporary, freelance, apprenticeship): draft, publish, pause, resume, edit, close and delete; department, working hours, learning outcomes, screening questions, optional recruiter details, and several offices per role (the applicant picks one).
+- Reviews page with public replies, and recruiting analytics (funnel, weekly applications, views → applications per listing).
 - Applicant pipeline with transition rules, resume download, shortlist/reject, private notes, messages, interview scheduling and CSV export.
 
 **Admins**
@@ -52,8 +53,14 @@ Browser ──► https://your-app.vercel.app            (static React build)
 
 **Search**
 - PostgreSQL full-text search with prefix matching, weighted and GIN-indexed.
-- Filters: field, company, location, skills, type, duration, city, state, **distance (Haversine)**, paid, stipend, work mode, qualification, experience and deadline.
-- Sorting by relevance, date, stipend, distance or deadline.
+- Filters: field, company, location, skills, type, duration, city, state, **distance (PostGIS, from a city or your exact location)**, paid, stipend, salary, work mode, qualification, experience and deadline.
+- Sorting by relevance, date, pay, distance or deadline.
+
+**Explore map** (open-source stack, no Google)
+- MapLibre GL + OpenStreetMap (Standard / Light / Dark / Satellite), clustered markers, 3D tilt, rotate, reset, full screen, mobile list/map toggle.
+- Verified companies and their branches, plus real offices from OpenStreetMap that haven't joined yet (claimable).
+- PostGIS radius (5–100 km), nearest-first and viewport queries, with GiST indexes; Photon search and reverse geocoding biased to Gujarat/India; OSRM drive / cycle / walk routes with turn-by-turn steps and alternatives.
+- Company pages with Overview, Internships, Jobs, Reviews and Locations tabs; category reviews with company replies, reports and moderation.
 
 ## Run locally
 
@@ -90,9 +97,10 @@ With the console backends, verification and reset emails and OTP codes are print
 ## Tests
 
 ```bash
-cd backend && python manage.py test tests        # 46 API tests on PostgreSQL
+cd backend && python manage.py test tests        # 89 API tests on PostgreSQL + PostGIS
 cd frontend && npm run build                     # type-check + production build
-python e2e/test_e2e.py                           # 19-step browser journey (see e2e/test_e2e.py for env vars)
+python e2e/test_e2e.py                           # 21-step browser journey (see e2e/test_e2e.py for env vars)
+python e2e/responsive_audit.py                   # overflow check of every page at phone → desktop widths
 ```
 
 GitHub Actions (`.github/workflows/ci.yml`) runs all three on every push and pull request.
@@ -111,3 +119,7 @@ See **[docs/deployment.md](docs/deployment.md)** for step-by-step instructions c
 - [docs/api.md](docs/api.md): every REST endpoint
 - [docs/database.md](docs/database.md): schema, constraints, indexes, migrations
 - [docs/deployment.md](docs/deployment.md): Vercel, Render, Railway, environment variables
+- [docs/maps.md](docs/maps.md): map stack, providers, production limits, self-hosting
+- [docs/cloudflare.md](docs/cloudflare.md): DNS, SSL, WAF, rate limits, Turnstile, R2, caching
+- [docs/testing.md](docs/testing.md): what the automated tests cover and how to run them
+- [docs/launch-checklist.md](docs/launch-checklist.md): production launch checklist and paid-service notes

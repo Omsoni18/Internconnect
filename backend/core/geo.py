@@ -5,7 +5,8 @@ Why proxy instead of calling the services from the browser:
 - providers that need a secret key can be swapped in via environment variables,
 - the browser never talks to third parties directly (simpler CSP, no user IPs shared).
 
-Defaults: Photon (komoot) for search, FOSSGIS OSRM (routing.openstreetmap.de) for routes.
+Defaults: Photon (komoot) for search and reverse geocoding, FOSSGIS OSRM (routing.openstreetmap.de)
+for car / bike / foot routes. No Google services are used.
 Both are free community services meant for moderate use; for heavy traffic point
 GEOCODER_URL / ROUTER_URL at your own Photon / OSRM servers or a paid provider.
 """
@@ -26,20 +27,10 @@ from rest_framework.throttling import SimpleRateThrottle
 
 logger = logging.getLogger(__name__)
 INDIA_BBOX = (68.0, 6.0, 97.5, 37.6)  # west, south, east, north
-MODES = {"car", "two_wheeler", "bike", "foot", "transit"}
-# With GOOGLE_MAPS_API_KEY these modes use Google (live traffic, two-wheeler routes, public transport);
-# the rest (and everything without a key) use the free OSRM server.
-GOOGLE_MODES = {"car": "DRIVE", "two_wheeler": "TWO_WHEELER", "transit": "TRANSIT"}
-GOOGLE_ROUTES_URL = "https://routes.googleapis.com/directions/v2:computeRoutes"
-GOOGLE_FIELDS = ",".join([
-    "routes.distanceMeters", "routes.duration", "routes.staticDuration", "routes.polyline.geoJsonLinestring",
-    "routes.legs.steps.distanceMeters", "routes.legs.steps.staticDuration", "routes.legs.steps.travelMode",
-    "routes.legs.steps.navigationInstruction", "routes.legs.steps.transitDetails",
-])
-VEHICLE = {"BUS": "bus", "INTERCITY_BUS": "bus", "TROLLEYBUS": "bus", "SUBWAY": "metro", "METRO_RAIL": "metro",
-           "HEAVY_RAIL": "train", "COMMUTER_TRAIN": "train", "RAIL": "train", "HIGH_SPEED_TRAIN": "train",
-           "LONG_DISTANCE_TRAIN": "train", "TRAM": "tram", "LIGHT_RAIL": "tram", "MONORAIL": "metro",
-           "FERRY": "ferry", "SHARE_TAXI": "shared taxi"}
+# OSRM profiles. The default FOSSGIS server (routing.openstreetmap.de) runs routed-car,
+# routed-bike and routed-foot; a self-hosted OSRM needs one instance per profile (ROUTER_URL's
+# {mode} placeholder picks it). No traffic data: durations are typical free-flow estimates.
+MODES = {"car", "bike", "foot"}
 
 
 class GeoThrottle(SimpleRateThrottle):
@@ -120,6 +111,10 @@ def search(request):
     if near:
         lat, lng = _coord(near, "near")
         params.update({"lat": lat, "lon": lng})
+    elif settings.GEOCODER_BIAS:
+        # No user location: gently favour the home region (default Gujarat) within India.
+        lat, lng = _coord(settings.GEOCODER_BIAS, "GEOCODER_BIAS")
+        params.update({"lat": lat, "lon": lng, "zoom": 7, "location_bias_scale": 0.3})
     url = f"{settings.GEOCODER_URL}?{urllib.parse.urlencode(params)}"
 
     def run():
@@ -181,35 +176,25 @@ def _ordinal(n):
 @permission_classes([AllowAny])
 @throttle_classes([GeoThrottle])
 def route(request):
+    """Real road / path route between two points in India via OSRM, with up to 2 alternatives.
+
+    Response: the best route's distance_m, duration_s, geometry (GeoJSON LineString) and steps,
+    plus ``alternatives`` (same shape, without steps) when the router finds other reasonable routes.
+    """
     o = _coord(request.query_params.get("from"), "from")
     d = _coord(request.query_params.get("to"), "to")
     mode = request.query_params.get("mode", "car")
     if mode not in MODES:
-        raise ValidationError({"mode": "Use car, bike, foot or transit."})
-    if mode in GOOGLE_MODES and (settings.GOOGLE_MAPS_API_KEY or mode != "car"):
-        try:
-            return _google(o, d, mode)
-        except GeoUnavailable:
-            # Google refused (invalid/demo key, billing off, quota) or is down: road modes fall back
-            # to the free router so directions keep working; transit has no free equivalent.
-            if mode == "transit":
-                raise
-            logger.warning("google routes unavailable; falling back to OSRM for %s", mode)
-            resp = _osrm(o, d, "car")
-            resp.data = {**resp.data, "mode": mode, "fallback": True}
-            return resp
+        raise ValidationError({"mode": "Use car, bike or foot."})
     return _osrm(o, d, mode)
 
 
-def _osrm(o, d, mode):
-    coords = f"{o[1]},{o[0]};{d[1]},{d[0]}"
-    url = settings.ROUTER_URL.format(mode=mode, coords=coords) + "?overview=full&geometries=geojson&steps=true"
-
-    def run():
-        data = _fetch(url)
-        if data.get("code") != "Ok" or not data.get("routes"):
-            return {"error": "No route found between these points."}
-        r = data["routes"][0]
+def _route(r, mode, with_steps):
+    out = {"distance_m": round(r["distance"]), "duration_s": round(r["duration"]), "mode": mode,
+           "geometry": r["geometry"], "summary": ""}
+    names = [leg.get("summary", "") for leg in r.get("legs", []) if leg.get("summary")]
+    out["summary"] = ", ".join(names)[:120]
+    if with_steps:
         steps = []
         for leg in r.get("legs", []):
             for s in leg.get("steps", []):
@@ -217,8 +202,23 @@ def _osrm(o, d, mode):
                               "duration_s": round(s.get("duration", 0)),
                               "type": s.get("maneuver", {}).get("type", ""),
                               "modifier": s.get("maneuver", {}).get("modifier", "")})
-        return {"distance_m": round(r["distance"]), "duration_s": round(r["duration"]), "mode": mode,
-                "geometry": r["geometry"], "steps": steps}
+        out["steps"] = steps
+    return out
+
+
+def _osrm(o, d, mode):
+    coords = f"{o[1]},{o[0]};{d[1]},{d[0]}"
+    url = (settings.ROUTER_URL.format(mode=mode, coords=coords)
+           + "?overview=full&geometries=geojson&steps=true&alternatives=2")
+
+    def run():
+        data = _fetch(url)
+        if data.get("code") != "Ok" or not data.get("routes"):
+            return {"error": "No route found between these points."}
+        best, *others = data["routes"][:3]
+        result = _route(best, mode, with_steps=True)
+        result["alternatives"] = [_route(r, mode, with_steps=True) for r in others]
+        return result
 
     result = _cached(url, 60 * 30, run)
     if "error" in result:
@@ -226,105 +226,23 @@ def _osrm(o, d, mode):
     return Response(result)
 
 
-# ------------------------------------------------------------------ public transport (Google Routes API)
+# ------------------------------------------------------------------ reverse geocoding
 
-def _secs(v):
-    try:
-        return round(float(str(v or "0s").rstrip("s")))
-    except ValueError:
-        return 0
-
-
-def _transit_step(st):
-    td = st.get("transitDetails")
-    if not td:
-        text = (st.get("navigationInstruction") or {}).get("instructions") or "Walk"
-        return {"instruction": text, "distance_m": st.get("distanceMeters", 0), "duration_s": _secs(st.get("staticDuration")),
-                "type": "walk", "modifier": ""}
-    line = td.get("transitLine", {})
-    vehicle = VEHICLE.get((line.get("vehicle") or {}).get("type", ""), "transit")
-    name = line.get("nameShort") or line.get("name") or vehicle.title()
-    stops = td.get("stopDetails", {})
-    dep = (stops.get("departureStop") or {}).get("name", "")
-    arr = (stops.get("arrivalStop") or {}).get("name", "")
-    n = td.get("stopCount")
-    text = f"Take {vehicle} {name}" + (f" towards {td['headsign']}" if td.get("headsign") else "")
-    text += f" from {dep}" if dep else ""
-    text += f" to {arr}" if arr else ""
-    text += f" ({n} stop{'s' if n != 1 else ''})" if n else ""
-    return {"instruction": text, "distance_m": st.get("distanceMeters", 0), "duration_s": _secs(st.get("staticDuration")),
-            "type": vehicle, "modifier": "", "line": name, "line_color": line.get("color", ""),
-            "departure_time": (td.get("localizedValues") or {}).get("departureTime", {}).get("time", {}).get("text", "")}
-
-
-def _nav_step(st):
-    nav = st.get("navigationInstruction") or {}
-    man = (nav.get("maneuver") or "").lower()
-    kind = "depart" if man == "depart" else "roundabout" if "roundabout" in man else "turn"
-    return {"instruction": nav.get("instructions") or "Continue", "distance_m": st.get("distanceMeters", 0),
-            "duration_s": _secs(st.get("staticDuration")), "type": kind, "modifier": man.replace("_", " ")}
-
-
-def _google(o, d, mode):
-    if not settings.GOOGLE_MAPS_API_KEY:
-        raise ValidationError({"mode": "This travel mode isn't enabled on this site."})
-    # Round to ~100 m and to the current 10-minute window so nearby requests share the cache.
-    import time
-    window = int(time.time() // 600)
-    key = f"g:{mode}:{round(o[0], 3)},{round(o[1], 3)}:{round(d[0], 3)},{round(d[1], 3)}:{window}"
-    body = {
-        "origin": {"location": {"latLng": {"latitude": o[0], "longitude": o[1]}}},
-        "destination": {"location": {"latLng": {"latitude": d[0], "longitude": d[1]}}},
-        "travelMode": GOOGLE_MODES[mode], "polylineEncoding": "GEO_JSON_LINESTRING", "languageCode": "en-IN",
-        "units": "METRIC",
-    }
-    if mode != "transit":
-        body["routingPreference"] = "TRAFFIC_AWARE"  # live traffic for car / two-wheeler
+@api_view(["GET"])
+@permission_classes([AllowAny])
+@throttle_classes([GeoThrottle])
+def reverse(request):
+    """Nearest address for a point (Photon /reverse): used for "you are here" labels and pin pickers."""
+    lat, lng = _coord(request.query_params.get("at"), "at")
+    url = f"{settings.REVERSE_GEOCODER_URL}?{urllib.parse.urlencode({'lat': lat, 'lon': lng, 'lang': 'en', 'limit': 1})}"
 
     def run():
-        req = urllib.request.Request(GOOGLE_ROUTES_URL, data=json.dumps(body).encode(), method="POST", headers={
-            "Content-Type": "application/json", "X-Goog-Api-Key": settings.GOOGLE_MAPS_API_KEY,
-            "X-Goog-FieldMask": GOOGLE_FIELDS})
-        try:
-            with urllib.request.urlopen(req, timeout=10) as r:
-                data = json.load(r)
-        except Exception as exc:
-            logger.warning("google routes error: %s", exc)
-            raise GeoUnavailable()
-        routes = data.get("routes") or []
-        if not routes:
-            return {"error": "No public transport route found. Try another starting point or travel mode."
-                    if mode == "transit" else "No route found between these points."}
-        r = routes[0]
-        raw = [st for leg in r.get("legs", []) for st in leg.get("steps", [])]
-        if mode != "transit":
-            steps = [_nav_step(st) for st in raw]
-            steps.append({"instruction": "Arrive at your destination", "distance_m": 0, "duration_s": 0,
-                          "type": "arrive", "modifier": ""})
-            total, static = _secs(r.get("duration")), _secs(r.get("staticDuration"))
-            return {"distance_m": r.get("distanceMeters", 0), "duration_s": total, "mode": mode,
-                    "traffic_delay_s": max(0, total - static) if static else 0, "live_traffic": True,
-                    "geometry": (r.get("polyline") or {}).get("geoJsonLinestring")
-                    or {"type": "LineString", "coordinates": [[o[1], o[0]], [d[1], d[0]]]},
-                    "steps": steps, "attribution": "Directions © Google"}
-        steps = [_transit_step(st) for st in raw]
-        # Merge consecutive walking steps into one line for readability.
-        merged = []
-        for st in steps:
-            if merged and st["type"] == "walk" and merged[-1]["type"] == "walk":
-                merged[-1]["distance_m"] += st["distance_m"]
-                merged[-1]["duration_s"] += st["duration_s"]
-                continue
-            merged.append(st)
-        for st in merged:
-            if st["type"] == "walk" and st["instruction"] and not st["instruction"].lower().startswith("walk"):
-                st["instruction"] = f"Walk: {st['instruction']}"
-        return {"distance_m": r.get("distanceMeters", 0), "duration_s": _secs(r.get("duration")), "mode": "transit",
-                "geometry": (r.get("polyline") or {}).get("geoJsonLinestring")
-                or {"type": "LineString", "coordinates": [[o[1], o[0]], [d[1], d[0]]]},
-                "steps": merged, "attribution": "Directions © Google"}
+        feats = _fetch(url).get("features", [])
+        if not feats:
+            return None
+        p = feats[0].get("properties", {})
+        name = p.get("name") or " ".join(filter(None, [p.get("housenumber"), p.get("street")])) or p.get("city") or ""
+        return {"name": name, "label": _label(p), "city": p.get("city") or p.get("county") or "",
+                "state": p.get("state") or "", "postcode": p.get("postcode") or "", "lat": lat, "lng": lng}
 
-    result = _cached(key, 60 * 10, run)
-    if "error" in result:
-        raise ValidationError({"detail": result["error"]})
-    return Response(result)
+    return Response({"result": _cached(url, 60 * 60 * 24, run)})

@@ -4,6 +4,7 @@ import { api } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { fmtDate } from "../lib/format";
 import { useApi } from "../lib/hooks";
+import Turnstile from "./Turnstile";
 import { useToast } from "./toast";
 import { Stars } from "./ui";
 
@@ -78,6 +79,8 @@ function ReviewForm({ slug, initial, onDone, onCancel }: { slug: string; initial
   } as Record<string, any>);
   const [err, setErr] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
+  const [ts, setTs] = useState<string | null>(null);
+  const [tsKey, setTsKey] = useState(0);
   return (
     <form className="review-form" noValidate onSubmit={async (e) => {
       e.preventDefault();
@@ -86,10 +89,10 @@ function ReviewForm({ slug, initial, onDone, onCancel }: { slug: string; initial
       const body = { ...v, ...Object.fromEntries(CATS.map(([k]) => [k, v[k] || null])) };
       try {
         if (initial) await api(`/reviews/${initial.id}/`, { method: "PATCH", body });
-        else await api(`/companies/${slug}/reviews/`, { body });
+        else await api(`/companies/${slug}/reviews/`, { body: { ...body, turnstile_token: ts } });
         toast(initial ? "Review updated." : "Thanks for your review!");
         onDone();
-      } catch (ex: any) { setErr(ex.fields || {}); if (!ex.fields || !Object.keys(ex.fields).length) toast(ex.message, "danger"); }
+      } catch (ex: any) { setErr(ex.fields || {}); if (!ex.fields || !Object.keys(ex.fields).length) toast(ex.message, "danger"); setTsKey((k) => k + 1); }
       finally { setBusy(false); }
     }}>
       <div className="mb-3">
@@ -116,6 +119,7 @@ function ReviewForm({ slug, initial, onDone, onCancel }: { slug: string; initial
           placeholder="What was the work, the team and the hiring process like? Don't share personal contact details." />
         {err.body && <div className="invalid-feedback">{err.body}</div>}
       </div>
+      {!initial && <Turnstile action="review" onToken={setTs} resetKey={tsKey} />}
       <div className="d-flex gap-2">
         <button className="btn btn-primary" disabled={busy}>{initial ? "Save changes" : "Post review"}</button>
         {onCancel && <button type="button" className="btn btn-ghost" onClick={onCancel}>Cancel</button>}
