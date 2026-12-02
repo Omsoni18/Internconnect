@@ -15,8 +15,8 @@ jobs:
           for u in https://overpass-api.de/api https://overpass.kumi.systems/api https://overpass.private.coffee/api \
                    https://maps.mail.ru/osm/tools/overpass/api https://overpass.osm.jp/api; do
             echo "== $u"
-            curl -s -m 20 "$u/status" | head -5 || echo "status: failed"
-            curl -s -m 60 -o /tmp/out.json -w "query: HTTP %{http_code} in %{time_total}s, %{size_download} bytes\n" \
+            curl -s -m 20 -A "InternConnect/1.0 (+https://internconnect-go.vercel.app)" "$u/status" | head -5 || echo "status: failed"
+            curl -s -m 60 -A "InternConnect/1.0 (+https://internconnect-go.vercel.app)" -H "Accept: application/json" -o /tmp/out.json -w "query: HTTP %{http_code} in %{time_total}s, %{size_download} bytes\n" \
               --data-urlencode "data=$Q" "$u/interpreter" || echo "query: failed"
             head -c 200 /tmp/out.json; echo
           done
