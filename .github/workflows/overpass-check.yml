@@ -20,3 +20,9 @@ jobs:
               --data-urlencode "data=$Q" "$u/interpreter" || echo "query: failed"
             head -c 200 /tmp/out.json; echo
           done
+          echo "== city-sized area (Vadodara, ~30 km box) on private.coffee"
+          BIG='[out:json][timeout:90][bbox:22.17,73.05,22.44,73.34];(nwr["office"]["name"];nwr["amenity"="hospital"]["name"];nwr["man_made"="works"]["name"];nwr["tourism"="hotel"]["name"];);out center tags;'
+          curl -s -m 120 -A "InternConnect/1.0 (+https://internconnect-go.vercel.app)" -o /tmp/big.json \
+            -w "query: HTTP %{http_code} in %{time_total}s, %{size_download} bytes\n" \
+            --data-urlencode "data=$BIG" https://overpass.private.coffee/api/interpreter || echo "query: failed"
+          head -c 300 /tmp/big.json; echo
