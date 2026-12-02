@@ -84,6 +84,11 @@ def address_of(tags):
     return ", ".join(p for p in parts if p)[:255]
 
 
+def record_error(msg):
+    from core.models import DataImport
+    DataImport.objects.update_or_create(key="osm-last-error", defaults={"note": msg[:255]})
+
+
 class Command(BaseCommand):
     help = "Import real offices from OpenStreetMap (Overpass API) as unclaimed map listings."
 
@@ -130,11 +135,13 @@ class Command(BaseCommand):
                 data = self.load(city, opts)
             except CommandError as exc:
                 if len(cities) == 1:
+                    record_error(str(exc))
                     raise
                 # One busy or failed request must not stop the whole import: log it and move on.
                 # The city stays "not imported", so the next --missing-only run retries it.
                 failed += 1
                 self.stderr.write(str(exc))
+                record_error(str(exc))
                 continue
             created, updated, hidden = self.store(city, data.get("elements", []), cats)
             City.objects.filter(pk=city.pk).update(osm_imported_at=timezone.now())

@@ -92,6 +92,7 @@ class Command(BaseCommand):
             self.stdout.write("India places already imported.")
             return
         keep_awake()
+        DataImport.objects.update_or_create(key="geonames-in-progress", defaults={"note": "downloading GeoNames"})
         folder = opts["dir"] or self.download()
         admin1 = self.codes(os.path.join(folder, "admin1CodesASCII.txt"), "IN.")
         admin2 = self.codes(os.path.join(folder, "admin2Codes.txt"), "IN.")
@@ -134,7 +135,8 @@ class Command(BaseCommand):
                 continue
             pop = int(row[14] or 0)
             batch.append(City(
-                name=row[1][:100], district=admin2.get(f"{row[10]}.{row[11]}", "")[:100], state=state[:100],
+                # GeoNames' ASCII spelling ("Kalyan", not "Kalyān"): what people type.
+                name=(row[2] or row[1])[:100], district=admin2.get(f"{row[10]}.{row[11]}", "")[:100], state=state[:100],
                 kind=kind_of(row[7], pop), population=pop or None, geonames_id=gid,
                 latitude=Decimal(row[4]).quantize(Decimal("0.000001")),
                 longitude=Decimal(row[5]).quantize(Decimal("0.000001"))))
@@ -143,6 +145,8 @@ class Command(BaseCommand):
                 created += len(batch)
                 batch = []
                 self.stdout.write(f"  {created:,} places imported…")
+                DataImport.objects.update_or_create(key="geonames-in-progress",
+                                                    defaults={"note": f"{created:,} places added so far"})
                 if created % (BATCH * 10) == 0:
                     keep_awake()
         if batch:

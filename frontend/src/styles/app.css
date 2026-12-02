@@ -321,7 +321,7 @@ footer.site h6 { color: #fff; font-weight: 700; }
 .map-toolbar { padding: .9rem; border-bottom: 1px solid var(--ic-grey-200); background: #fff; }
 .map-list { display: flex; flex-direction: column; min-height: 0; flex: 1; }
 .map-list-head { display: flex; flex-direction: column; align-items: center; gap: .35rem; border: 0; background: #fff; padding: .6rem .9rem; font-size: .85rem; font-weight: 600; color: var(--ic-muted); width: 100%; }
-.map-list-head span:last-child { align-self: flex-start; }
+.map-list-head span:last-child { align-self: stretch; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sheet-grip { display: none; width: 40px; height: 4px; border-radius: 4px; background: var(--ic-grey-200); }
 .map-list-body { overflow-y: auto; flex: 1; min-height: 0; }
 .map-row { display: flex; align-items: center; gap: .8rem; width: 100%; padding: .75rem .9rem; border: 0; border-top: 1px solid var(--ic-grey-200); background: #fff; color: var(--ic-ink); }
@@ -506,7 +506,7 @@ img, video, iframe { max-width: 100%; }
 .map-view-toggle { display: none; position: absolute; left: 50%; transform: translateX(-50%); bottom: 64px; z-index: 4; align-items: center;
   border: 0; border-radius: 999px; padding: .5rem 1rem; background: var(--ic-navy-900); color: #fff; font-weight: 600; font-size: .88rem;
   box-shadow: 0 8px 20px -8px rgba(7, 19, 40, .6); }
-.sheet-open .map-view-toggle { bottom: auto; top: 160px; }
+.sheet-open .map-view-toggle { top: auto; bottom: 18px; }
 .route-options { display: grid; gap: .4rem; margin: .75rem 0; }
 .route-options button { display: flex; align-items: center; gap: .6rem; text-align: left; border: 1px solid var(--ic-grey-200); background: #fff;
   border-radius: 10px; padding: .5rem .7rem; font-size: .85rem; }
@@ -526,19 +526,33 @@ img, video, iframe { max-width: 100%; }
 .map-loading .btn { pointer-events: auto; }
 /* ---------------------------------------------------------------- place picker (any city / town / village) */
 .place-field { position: relative; }
-.place-field .form-control { padding-left: 2.1rem; padding-right: 2.2rem; }
+.place-field .form-control { padding-left: 2.1rem; padding-right: 4.6rem; text-overflow: ellipsis; }
+.place-field.no-clear .form-control { padding-right: 2.6rem; }
 .place-field-icon { position: absolute; left: .75rem; top: 50%; transform: translateY(-50%); color: var(--ic-muted); pointer-events: none; }
-.place-field-busy { position: absolute; right: .8rem; top: 50%; margin-top: -.5rem; color: var(--ic-muted); }
-.place-field-clear { position: absolute; right: .35rem; top: 50%; transform: translateY(-50%); border: 0; background: transparent; color: var(--ic-muted);
-  width: 32px; height: 32px; border-radius: 8px; }
-.place-field-clear:hover { background: var(--ic-grey-100); }
-.place-suggest { position: absolute; z-index: 30; left: 0; right: 0; top: calc(100% + 4px); list-style: none; margin: 0; padding: .3rem; max-height: 320px;
-  overflow-y: auto; background: #fff; border: 1px solid var(--ic-grey-200); border-radius: 12px; box-shadow: 0 12px 30px -10px rgba(7, 19, 40, .4); }
-.place-suggest button { display: grid; grid-template-columns: 1fr auto; column-gap: .5rem; width: 100%; text-align: left; border: 0; background: transparent;
-  padding: .45rem .6rem; border-radius: 8px; }
+.place-field-actions { position: absolute; right: .25rem; top: 50%; transform: translateY(-50%); display: flex; align-items: center; gap: .1rem; }
+.place-field-actions button { border: 0; background: transparent; color: var(--ic-muted); width: 32px; height: 32px; border-radius: 8px; }
+.place-field-actions button:hover { background: var(--ic-grey-100); color: var(--ic-navy-900); }
+.place-pop { z-index: 1080; display: flex; flex-direction: column; background: #fff; border: 1px solid var(--ic-grey-200); border-radius: 12px;
+  box-shadow: 0 12px 30px -10px rgba(7, 19, 40, .4); overflow: hidden; }
+.place-suggest, .place-browse ul { list-style: none; margin: 0; padding: .3rem; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+.place-browse { display: flex; flex-direction: column; min-height: 0; flex: 1; }
+.place-browse ul { flex: 1; min-height: 0; }
+.place-browse-head { display: flex; align-items: center; gap: .4rem; padding: .5rem .6rem; border-bottom: 1px solid var(--ic-grey-200);
+  font-weight: 600; font-size: .88rem; color: var(--ic-navy-900); }
+.place-browse-head button { border: 0; background: var(--ic-grey-100); border-radius: 8px; width: 32px; height: 32px; flex-shrink: 0; }
+.place-suggest button, .place-browse li > button { display: grid; grid-template-columns: 1fr auto; column-gap: .5rem; align-items: center; width: 100%;
+  text-align: left; border: 0; background: transparent; padding: .55rem .6rem; border-radius: 8px; min-height: 40px; }
 .place-suggest button > span:nth-child(2) { grid-column: 1; }
-.place-suggest .place-kind { grid-column: 2; grid-row: 1 / span 2; align-self: center; font-size: .72rem; color: var(--ic-muted); background: var(--ic-grey-100);
-  border-radius: 999px; padding: .1rem .5rem; }
-.place-suggest button.active, .place-suggest button:hover { background: var(--ic-blue-50); }
-.place-field-sm .form-control { padding-top: .25rem; padding-bottom: .25rem; font-size: .875rem; border-radius: var(--bs-border-radius-sm); }
-.place-field-sm .place-suggest { min-width: 260px; }
+.place-suggest .place-kind { grid-column: 2; grid-row: 1 / span 2; align-self: center; }
+.place-kind { font-size: .72rem; color: var(--ic-muted); background: var(--ic-grey-100); border-radius: 999px; padding: .1rem .5rem; }
+.place-suggest button.active, .place-suggest button:hover, .place-browse li > button:hover { background: var(--ic-blue-50); }
+.place-field-sm .form-control { padding-top: .25rem; padding-bottom: .25rem; font-size: .875rem; border-radius: var(--bs-border-radius-sm);
+  height: 100%; min-height: calc(1.5em + .5rem + 2px); }
+@media (max-width: 991.98px) {
+  /* Same height as the neighbouring selects; 16px text so iPhones don't zoom on focus. */
+  .map-side .place-field-sm .form-control { min-height: 46px; font-size: 16px; border-radius: var(--bs-border-radius); }
+}
+@media (max-width: 991.98px) {
+  /* Leave room so the floating "Map view" button never hides the last result. */
+  .sheet-open .map-list-body { padding-bottom: 76px; }
+}

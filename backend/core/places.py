@@ -46,28 +46,38 @@ def search(request):
     q = (qp.get("q") or "").strip()[:60]
     state, district = (qp.get("state") or "").strip(), (qp.get("district") or "").strip()
     try:
-        limit = max(1, min(int(qp.get("limit", 20)), 50))
+        limit = max(1, min(int(qp.get("limit", 20)), 100))
+        offset = max(0, min(int(qp.get("offset", 0)), 100_000))
     except ValueError:
-        limit = 20
+        limit, offset = 20, 0
     if len(q) < 2 and not (state and district):
         raise ValidationError({"q": "Type at least 2 letters of the place name."})
-    qs = City.objects.all()
-    if q:
-        qs = qs.filter(name__istartswith=q)
+    base = City.objects.all()
     if state:
-        qs = qs.filter(state__iexact=state)
+        base = base.filter(state__iexact=state)
     if district:
-        qs = qs.filter(district__iexact=district)
+        base = base.filter(district__iexact=district)
     if qp.get("kind") in City.Kind.values:
-        qs = qs.filter(kind=qp["kind"])
+        base = base.filter(kind=qp["kind"])
     if qp.get("major") in ("1", "true"):
-        qs = qs.filter(is_major=True)
+        base = base.filter(is_major=True)
+    qs = base.filter(name__istartswith=q) if q else base
     rank = Case(*[When(kind=k, then=Value(v)) for k, v in KIND_RANK.items()], default=Value(9),
                 output_field=IntegerField())
     exact = Case(When(name__iexact=q, then=Value(0)), default=Value(1), output_field=IntegerField()) if q else Value(0)
-    qs = qs.annotate(_exact=exact, _rank=rank).order_by(
-        "_exact", "-is_major", "_rank", F("population").desc(nulls_last=True), "name")
-    return _cached(Response({"results": [place_json(c) for c in qs[:limit]]}), 60 * 60)
+    order = ("_exact", "-is_major", "_rank", F("population").desc(nulls_last=True), "name")
+    if not q:  # browsing a district: cities and towns first, then A-Z
+        order = ("_exact", "_rank", "name")
+    rows = list(qs.annotate(_exact=exact, _rank=rank).order_by(*order)[offset:offset + limit])
+    if q and not offset and len(rows) < limit:
+        # Also match a later word: "mumbai" -> "Navi Mumbai", "nagar" -> "Ram Nagar".
+        more = (base.filter(name__icontains=f" {q}").exclude(pk__in=[c.pk for c in rows])
+                .annotate(_rank=rank).order_by("-is_major", "_rank", F("population").desc(nulls_last=True), "name"))
+        rows += list(more[: limit - len(rows)])
+    out = {"results": [place_json(c) for c in rows]}
+    if not q:
+        out["count"] = qs.count()
+    return _cached(Response(out), 60 * 60)
 
 
 @api_view(["GET"])
@@ -95,3 +105,25 @@ def district_list(request):
                                     .values_list("district", flat=True).distinct()) if d)
         cache.set(key, out, 60 * 60)
     return _cached(Response({"state": state, "results": out}), 60 * 60)
+
+
+@api_view(["GET"])
+@permission_classes([AllowAny])
+def data_status(request):
+    """Progress of the background reference-data imports (no personal data): India places and
+    OpenStreetMap offices. Lets the owner check the imports without opening the server logs."""
+    from companies.models import CompanyPlace
+    from .models import DataImport
+    notes = {d.key: {"note": d.note, "at": d.finished_at} for d in DataImport.objects.all()}
+    majors = City.objects.filter(is_major=True)
+    resp = Response({
+        "places": City.objects.count(),
+        "places_import": notes.get("geonames-in") and {"finished": True, **notes["geonames-in"]}
+        or notes.get("geonames-in-progress") or {"finished": False, "note": "not started"},
+        "offices": CompanyPlace.objects.filter(is_hidden=False).count(),
+        "office_cities_done": majors.filter(osm_imported_at__isnull=False).count(),
+        "office_cities_total": majors.count(),
+        "office_import_last_error": notes.get("osm-last-error"),
+    })
+    resp["Cache-Control"] = "no-store"
+    return resp

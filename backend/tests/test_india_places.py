@@ -11,9 +11,9 @@ from internships.models import Internship
 from .helpers import BaseTestCase
 
 
-def gn(gid, name, lat, lng, code, admin1, admin2, pop=0, alt=""):
+def gn(gid, name, lat, lng, code, admin1, admin2, pop=0, alt="", ascii=None):
     """One line of GeoNames' IN.txt (19 tab-separated columns)."""
-    cols = [str(gid), name, name, alt, str(lat), str(lng), "P", code, "IN", "", admin1, admin2, "", "",
+    cols = [str(gid), name, ascii or name, alt, str(lat), str(lng), "P", code, "IN", "", admin1, admin2, "", "",
             str(pop), "", "", "Asia/Kolkata", "2024-01-01"]
     return "\t".join(cols)
 
@@ -28,6 +28,8 @@ ROWS = [
     gn(1273004, "Old Fort", 22.3, 73.2, "PPLH", "09", "474"),          # historical -> skipped
     gn(1273005, "Puri", 19.8, 85.83, "PPLA2", "21", "1", 200_000),      # Orissa -> Odisha, a city
     gn(1273006, "Dabholi", 18.6, 73.1, "PPL", "16", "", 900),           # no district
+    gn(1273007, "Kalyān", 19.24, 73.13, "PPL", "16", "", 1000, ascii="Kalyan"),
+    gn(1273008, "Navi Vadodara", 22.35, 73.15, "PPL", "09", "474", 500),
 ]
 ADMIN1 = "IN.09\tGujarat\tGujarat\t1270770\nIN.21\tOrissa\tOrissa\t1261029\nIN.16\tMaharashtra\tMaharashtra\t1264418\n"
 ADMIN2 = "IN.09.474\tVadodara\tVadodara District\t1253572\nIN.21.1\tDistrict Puri\tDistrict Puri\t1259184\n"
@@ -50,8 +52,9 @@ class IndiaPlacesTests(BaseTestCase):
         vadodara = City.objects.get(name="Vadodara")
         before = City.objects.count()
         out = self.import_sample()
-        self.assertIn("6 added, 1 major cities enriched, 1 skipped", out)
-        self.assertEqual(City.objects.count(), before + 6)
+        self.assertIn("8 added, 1 major cities enriched, 1 skipped", out)
+        self.assertEqual(City.objects.count(), before + 8)
+        self.assertTrue(City.objects.filter(name="Kalyan").exists())  # ASCII spelling stored
         vadodara.refresh_from_db()
         self.assertEqual((vadodara.geonames_id, vadodara.district, vadodara.is_major), (1253573, "Vadodara", True))
         dabhoi = City.objects.get(name="Dabhoi")
@@ -80,7 +83,14 @@ class IndiaPlacesTests(BaseTestCase):
         self.assertEqual((exact["name"], exact["is_major"]), ("Vadodara", True))
         self.assertEqual(self.client.get(self.url("/geo/places/?q=d")).status_code, 400)
         r = self.client.get(self.url("/geo/places/?state=Gujarat&district=Vadodara&kind=village"))
-        self.assertEqual([p["name"] for p in r.json()["results"]], ["Chandod", "Dabka"])
+        self.assertEqual([p["name"] for p in r.json()["results"]], ["Chandod", "Dabka", "Navi Vadodara"])
+        self.assertEqual(r.json()["count"], 3)
+        page2 = self.client.get(self.url("/geo/places/?state=Gujarat&district=Vadodara&kind=village&limit=2&offset=2")).json()
+        self.assertEqual([p["name"] for p in page2["results"]], ["Navi Vadodara"])
+        # A later word in the name matches too; the ASCII spelling is searchable.
+        names = [p["name"] for p in self.client.get(self.url("/geo/places/?q=vadodara")).json()["results"]]
+        self.assertEqual(names[:2], ["Vadodara", "Navi Vadodara"])
+        self.assertEqual(self.client.get(self.url("/geo/places/?q=kalyan")).json()["results"][0]["name"], "Kalyan")
         pk = City.objects.get(name="Chandod").pk
         self.assertEqual(self.client.get(self.url(f"/geo/places/{pk}/")).json()["district"], "Vadodara")
         states = self.client.get(self.url("/geo/states/")).json()["results"]

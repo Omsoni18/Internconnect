@@ -531,15 +531,15 @@ export default function MapPage() {
               {locating ? <span className="spinner-border spinner-border-sm me-1" /> : <i className="bi bi-crosshair me-1" />}Near me
             </button>
           </div>
+          <PlaceField label="Search around any city, town or village" hideLabel withMapResults clearable={false} className="mt-2 mb-0 place-field-sm"
+            value={otherPlace} placeholder={origin && origin.label !== "you" ? `Around ${origin.label}` : "Search around any city, town or village…"}
+            onChange={(id, p) => { setOtherPlace(id); if (p) setOrigin({ label: p.name, at: { lat: p.lat, lng: p.lng } }); }} />
           <div className="map-filters d-flex flex-nowrap gap-2 mt-2">
-            <select className="form-select form-select-sm w-auto" value={radius || ""} onChange={(e) => setRadius(e.target.value)} aria-label="Distance">
+            <select className="form-select form-select-sm flex-grow-1" value={radius || ""} onChange={(e) => setRadius(e.target.value)} aria-label="Distance">
               <option value="">Any distance</option>
               {RADII.map((km) => <option key={km} value={km}>Within {km} km</option>)}
             </select>
-            <PlaceField label="Search around any city, town or village" hideLabel className="flex-grow-1 flex-shrink-1 min-w-0 mb-0 place-field-sm"
-              value={otherPlace} placeholder={origin && origin.label !== "you" ? `Around ${origin.label}` : "Any city, town or village…"}
-              onChange={(id, p) => { setOtherPlace(id); if (p) setOrigin({ label: p.name, at: { lat: p.lat, lng: p.lng } }); }} />
-            {origin && <button type="button" className="btn btn-sm btn-ghost" onClick={() => { setOrigin(null); setOtherPlace(""); update({ radius: "" }, false); }} aria-label="Clear location"><i className="bi bi-x-lg" /></button>}
+            {origin && <button type="button" className="btn btn-sm btn-ghost text-nowrap text-truncate" style={{ maxWidth: "50%" }} onClick={() => { setOrigin(null); setOtherPlace(""); update({ radius: "" }, false); }} aria-label={`Clear location ${origin.label === "you" ? "(my location)" : origin.label}`}><i className="bi bi-x-lg me-1" />{origin.label === "you" ? "My location" : origin.label}</button>}
           </div>
         </div>
 
