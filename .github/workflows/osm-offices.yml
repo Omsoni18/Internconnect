@@ -17,7 +17,7 @@ concurrency: osm-offices
 jobs:
   download:
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 300
     services:
       db:
         image: postgis/postgis:16-3.4
@@ -37,17 +37,23 @@ jobs:
         with: { python-version: "3.12", cache: pip, cache-dependency-path: backend/requirements.txt }
       - run: sudo apt-get update && sudo apt-get install -y libmagic1
       - run: pip install -r backend/requirements.txt
-      - name: Download offices for every major city
+      - name: Download offices, saving and pushing every few cities
         working-directory: backend
-        run: |
-          python manage.py migrate --noinput   # loads the reference city list
-          python manage.py import_osm_places --all-cities --dump-dir data/osm --pause 5
-      - name: Commit the files
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add backend/data/osm
-          if git diff --cached --quiet; then echo "No changes"; exit 0; fi
-          git commit -m "Update OpenStreetMap offices (data/osm)"
-          git pull --rebase origin main
-          git push origin HEAD:main
+          python manage.py migrate --noinput   # loads the reference city list
+          # Batches of 8 cities; each batch is committed and pushed right away, so a slow Overpass
+          # server or the job time limit never throws away what was already downloaded.
+          # Cities saved in the last 20 days are skipped, so a re-run continues where it stopped.
+          for batch in $(seq 1 15); do
+            python manage.py import_osm_places --all-cities --dump-dir data/osm --fresh-days 20 \
+              --max-cities 8 --skip-file /tmp/osm-failed.txt --pause 3 --retries 2 | tee /tmp/batch.log || true
+            git add data/osm
+            if ! git diff --cached --quiet; then
+              git commit -q -m "Update OpenStreetMap offices (data/osm, batch $batch)"
+              git pull -q --rebase origin main && git push -q origin HEAD:main
+            fi
+            grep -q "fresh file already" /tmp/batch.log && break
+          done
+          echo "Cities that failed this run:"; cat /tmp/osm-failed.txt 2>/dev/null || echo none

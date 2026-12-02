@@ -74,7 +74,7 @@ def overpass_query(box):
     in Python by classify()."""
     s, w, n, e = box
     parts = ['nwr["office"]["name"];'] + [f'nwr["{k}"="{v}"]["name"];' for k, v in OTHER_TYPES]
-    return f"[out:json][timeout:120][bbox:{s},{w},{n},{e}];({''.join(parts)});out center tags;"
+    return f"[out:json][timeout:90][bbox:{s},{w},{n},{e}];({''.join(parts)});out center tags;"
 
 
 def classify(tags):
@@ -140,6 +140,10 @@ class Command(BaseCommand):
         parser.add_argument("--retries", type=int, default=2, help="Extra attempts per city across the Overpass servers")
         parser.add_argument("--dump-dir", help="Only download: save each city's Overpass response to this folder "
                                                "(run where Overpass is reachable, e.g. GitHub Actions)")
+        parser.add_argument("--fresh-days", type=float, default=0,
+                            help="With --dump-dir: skip cities whose saved file is newer than this many days")
+        parser.add_argument("--skip-file", help="With --dump-dir: skip cities listed in this file and add failures to it")
+        parser.add_argument("--max-cities", type=int, default=0, help="With --dump-dir: stop after this many cities")
         parser.add_argument("--from-dir", help="Import the saved responses in this folder; no network requests")
 
     def handle(self, *args, **opts):
@@ -226,29 +230,45 @@ class Command(BaseCommand):
     def dump(self, cities, opts):
         out = Path(opts["dump_dir"])
         out.mkdir(parents=True, exist_ok=True)
+        if opts["fresh_days"]:
+            cutoff = time.time() - opts["fresh_days"] * 86400
+            cities = [c for c in cities if not (city_file(out, c).exists() and city_file(out, c).stat().st_mtime > cutoff)]
+        skip_file = Path(opts["skip_file"]) if opts.get("skip_file") else None
+        if skip_file and skip_file.exists():
+            skipped = set(skip_file.read_text().splitlines())
+            cities = [c for c in cities if c.name not in skipped]
+        if opts["max_cities"]:
+            cities = cities[:opts["max_cities"]]
+        if not cities:
+            self.stdout.write("Every city has a fresh file already.")
+            return
         saved = failed = 0
         for i, city in enumerate(cities):
             if i:
                 time.sleep(opts["pause"])
+            started = time.time()
             self.current = city.name
             try:
                 data = self.load(city, {**opts, "file": None, "from_dir": None})
             except CommandError as exc:
                 failed += 1  # keep the previous file for this city, if any
-                self.stderr.write(str(exc))
+                self.stderr.write(f"{city.name}: {exc}")
+                if skip_file:
+                    with skip_file.open("a") as fh:
+                        fh.write(city.name + "\n")
                 continue
             elements = [el for el in data.get("elements", []) if classify(el.get("tags") or {})[0]]
             with gzip.open(city_file(out, city), "wt", encoding="utf-8") as fh:
                 json.dump({"elements": elements}, fh, separators=(",", ":"), sort_keys=True)
             saved += 1
-            self.stdout.write(f"{city.name}: {len(elements)} places saved")
+            self.stdout.write(f"{city.name}: {len(elements)} places saved ({time.time() - started:.0f}s)", ending="\n")
+            self.stdout.flush()
         if saved:
             (out / "manifest.json").write_text(json.dumps(
                 {"generated_at": timezone.now().strftime("%Y-%m-%dT%H:%M:%SZ"), "source": "OpenStreetMap (ODbL)",
                  "cities": len(list(out.glob("*.json.gz")))}, indent=1) + "\n")
         self.stdout.write(f"Saved {saved} cities, {failed} failed.")
-        if failed and not saved:
-            raise CommandError("Nothing could be downloaded.")
+
 
     def load(self, city, opts):
         if opts.get("from_dir"):
@@ -288,10 +308,11 @@ class Command(BaseCommand):
             record_progress(f"{self.current}: {label} request {n + 1}/{attempts} to {host}")
             req = urllib.request.Request(url, data=q, headers={"User-Agent": f"InternConnect/1.0 (+{settings.FRONTEND_URL})"})
             try:
-                with urllib.request.urlopen(req, timeout=180) as r:
+                with urllib.request.urlopen(req, timeout=100) as r:
                     return json.load(r)
             except Exception as exc:  # network errors, 429/504 from a busy Overpass server
                 last = exc
+                self.stderr.write(f"{self.current}: {label} via {host}: {type(exc).__name__}: {exc}")
                 self.keep_awake()
                 if n + 1 < attempts:
                     time.sleep(min(60, 15 * (n + 1)))
