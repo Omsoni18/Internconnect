@@ -10,6 +10,7 @@ export default defineConfig(({ mode }) => {
     plugins: [react()],
     server: {
       port: 5173,
+      allowedHosts: ["fix-workspace-preview-error-frontend-c63fa9e482d571f9.v0.build"],
       proxy: {
         "/api": { target: backend, changeOrigin: true },
         "/media": { target: backend, changeOrigin: true },
