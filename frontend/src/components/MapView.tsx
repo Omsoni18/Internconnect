@@ -1,7 +1,7 @@
 // Vector maps (MapLibre GL). This module is code-split: only pages that show a map load it.
 import maplibregl, { type GeoJSONSource, type Map as MLMap, type Marker } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { mediaUrl } from "../lib/api";
 import { initials } from "../lib/format";
 import { INDIA_CENTER, styleFor, type LatLng, type MapCompany, type MapLocation, type MapPlace, type MapStyleKey, type Route, type Selection } from "../lib/maps";
@@ -71,6 +71,7 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
   /** centre the map here (e.g. a chosen city) when there is no radius */
   focus?: LatLng | null;
 }) {
+  const [status, setStatus] = useState<"loading" | "slow" | "ready" | "failed">("loading");
   const el = useRef<HTMLDivElement>(null);
   const map = useRef<MLMap | null>(null);
   const markers = useRef(new Map<string, Marker>());
@@ -145,6 +146,13 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
   useEffect(() => {
     const m = createMap(el.current!, { fullscreen: true, style: styleKey });
     map.current = m;
+    setStatus("loading");
+    const slow = window.setTimeout(() => setStatus((s) => (s === "loading" ? "slow" : s)), 12000);
+    m.once("load", () => { window.clearTimeout(slow); setStatus("ready"); });
+    m.on("error", (e: any) => {
+      // Style or tile server unreachable before the first draw: say so instead of a blank area.
+      if (!m.loaded() && /style|Failed to fetch|NetworkError/i.test(String(e?.error?.message || ""))) setStatus("failed");
+    });
     m.on("style.load", () => { addLayers(m); syncMarkers(); });
     m.on("data", (e: any) => { if (e.sourceId === "points" && e.isSourceLoaded) syncMarkers(); });
     m.on("moveend", () => {
@@ -155,7 +163,7 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
     });
     const ro = new ResizeObserver(() => m.resize());
     ro.observe(el.current!);
-    return () => { ro.disconnect(); markers.current.clear(); m.remove(); map.current = null; };
+    return () => { window.clearTimeout(slow); ro.disconnect(); markers.current.clear(); m.remove(); map.current = null; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -253,7 +261,28 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
     map.current?.easeTo({ pitch: tilt ? 60 : 0, bearing: tilt ? -17 : 0, duration: 800 });
   }, [tilt]);
 
-  return <div ref={el} className="map-canvas" role="region" aria-label="Map of companies" />;
+  return (
+    <>
+      <div ref={el} className="map-canvas" role="region" aria-label="Map of companies" />
+      {status !== "ready" && (
+        <div className="map-loading" role="status" aria-live="polite">
+          {status === "failed" ? (
+            <>
+              <i className="bi bi-wifi-off fs-3 d-block mb-2" />
+              <div className="fw-semibold">The map couldn't load</div>
+              <div className="small text-muted mb-2">Check your connection. The company list still works.</div>
+              <button type="button" className="btn btn-primary btn-sm" onClick={() => window.location.reload()}>Try again</button>
+            </>
+          ) : (
+            <>
+              <span className="spinner-border spinner-border-sm me-2" />Loading map…
+              {status === "slow" && <div className="small text-muted mt-2">The map server is slow right now – hang on a few more seconds.</div>}
+            </>
+          )}
+        </div>
+      )}
+    </>
+  );
 }
 
 // ------------------------------------------------------------------ single company

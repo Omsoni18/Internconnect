@@ -253,7 +253,8 @@ EMAIL_VERIFICATION_MAX_AGE = 60 * 60 * 48
 GOOGLE_OAUTH_CLIENT_ID = env("GOOGLE_OAUTH_CLIENT_ID", default="")
 
 # OpenStreetMap Overpass API used by `manage.py import_osm_places` (real offices for the map).
-OVERPASS_URL = env("OVERPASS_URL", default="https://overpass-api.de/api/interpreter")
+# Several servers may be listed (comma separated): the import falls back to the next one when one is busy.
+OVERPASS_URL = env("OVERPASS_URL", default="https://overpass-api.de/api/interpreter,https://overpass.kumi.systems/api/interpreter,https://overpass.private.coffee/api/interpreter")
 # Place search (Photon-compatible) and routing (OSRM-compatible; {mode} = car|bike|foot, {coords} = lng,lat;lng,lat).
 # Cloudflare Turnstile bot checks (signup, login after failures, password reset, OTP, reviews).
 TURNSTILE_SITE_KEY = env("TURNSTILE_SITE_KEY", default="")

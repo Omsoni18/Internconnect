@@ -26,6 +26,8 @@ class City(models.Model):
     state = models.CharField(max_length=100, db_index=True)
     latitude = models.DecimalField(max_digits=9, decimal_places=6)
     longitude = models.DecimalField(max_digits=9, decimal_places=6)
+    osm_imported_at = models.DateTimeField(null=True, blank=True, editable=False,
+                                           help_text="Last successful OpenStreetMap office import for this city")
 
     class Meta:
         ordering = ["name"]

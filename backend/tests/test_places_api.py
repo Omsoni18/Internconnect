@@ -45,6 +45,43 @@ class PlacesTests(BaseTestCase):
         self.assertTrue(CompanyPlace.objects.get(osm_id=202).is_hidden)
         self.assertEqual(CompanyPlace.objects.count(), 2)
 
+    def test_all_cities_continues_past_failures_and_resumes(self):
+        """A failed city doesn't stop the import; --missing-only retries just the failed ones."""
+        import io
+        from unittest import mock
+
+        from core.models import City
+        calls = []
+
+        def fake_urlopen(req, timeout=None):
+            body = urllib.parse.parse_qs(req.data.decode())["data"][0]
+            calls.append(req.full_url)
+            if f"{float(self.pune.latitude)}" in body or str(self.pune.latitude) in body:
+                raise OSError("504 Gateway Timeout")
+            return io.BytesIO(json.dumps(OVERPASS).encode())
+
+        import urllib.parse
+        with self.settings(OVERPASS_URL="https://a.example/api,https://b.example/api"), \
+                mock.patch("urllib.request.urlopen", side_effect=fake_urlopen), mock.patch("time.sleep"):
+            out, err = StringIO(), StringIO()
+            call_command("import_osm_places", "--all-cities", "--retries", "1", stdout=out, stderr=err)
+        self.assertIn("Overpass request for Pune failed", err.getvalue())
+        self.assertIn("1 failed", out.getvalue())
+        self.assertTrue(any("b.example" in u for u in calls))  # retried on the fallback server
+        self.assertIsNone(City.objects.get(pk=self.pune.pk).osm_imported_at)
+        self.assertIsNotNone(City.objects.get(pk=self.mumbai.pk).osm_imported_at)
+        self.assertGreater(CompanyPlace.objects.count(), 0)
+        # Resume: only Pune is fetched again.
+        calls.clear()
+        with mock.patch("urllib.request.urlopen", return_value=io.BytesIO(json.dumps({"elements": []}).encode())) as m, \
+                mock.patch("time.sleep"):
+            call_command("import_osm_places", "--all-cities", "--missing-only", stdout=StringIO())
+        self.assertEqual(m.call_count, 1)
+        self.assertIsNotNone(City.objects.get(pk=self.pune.pk).osm_imported_at)
+        out = StringIO()
+        call_command("import_osm_places", "--all-cities", "--missing-only", stdout=out)
+        self.assertIn("imported already", out.getvalue())
+
     def test_map_api_bbox_and_filters(self):
         self.import_file(OVERPASS)
         r = self.client.get(self.url(f"/places/map/?bbox={BBOX}"))

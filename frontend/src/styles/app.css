@@ -520,3 +520,7 @@ img, video, iframe { max-width: 100%; }
 .company-tabs button { border: 0; background: transparent; padding: .55rem .9rem; border-radius: 10px; font-weight: 600; font-size: .9rem; color: var(--ic-muted); white-space: nowrap; }
 .company-tabs button:hover { background: var(--ic-grey-100); }
 .company-tabs button.active { background: var(--ic-navy-900); color: #fff; }
+/* ---------------------------------------------------------------- map loading state */
+.map-loading { position: absolute; inset: 0; z-index: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  text-align: center; padding: 1.5rem; background: rgba(233, 238, 245, .92); color: var(--ic-navy-900); font-weight: 600; pointer-events: none; }
+.map-loading .btn { pointer-events: auto; }

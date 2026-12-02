@@ -2,6 +2,7 @@
 
     python manage.py import_osm_places --city Bengaluru --city Pune
     python manage.py import_osm_places --all-cities            # every city in the reference table
+    python manage.py import_osm_places --all-cities --missing-only   # resume: skip cities already imported
     python manage.py import_osm_places --city Pune --file pune.json   # use a saved Overpass response
 
 Data © OpenStreetMap contributors, available under the Open Database License (ODbL).
@@ -9,6 +10,7 @@ Imported places carry no internships, ratings or reviews: those only exist once 
 company joins InternConnect and is verified.
 """
 import json
+import os
 import time
 import urllib.parse
 import urllib.request
@@ -17,6 +19,7 @@ from decimal import Decimal
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
+from django.utils import timezone
 
 from companies.models import CompanyPlace
 from core.models import City
@@ -34,6 +37,18 @@ OFFICE_TYPES = {
 }
 OTHER_TYPES = {("amenity", "hospital"): "healthcare", ("man_made", "works"): "engineering",
                ("tourism", "hotel"): "hospitality"}
+
+
+# Imported first so the map is useful early even if the server restarts mid-import:
+# Gujarat (home region), then the largest hiring cities. Everything else follows alphabetically.
+PRIORITY = ["Vadodara", "Ahmedabad", "Surat", "Gandhinagar", "Rajkot", "Anand", "Bharuch", "Dabhoi", "Mumbai",
+            "Bengaluru", "Delhi", "New Delhi", "Pune", "Hyderabad", "Chennai", "Kolkata", "Noida", "Gurugram",
+            "Jaipur", "Indore", "Chandigarh", "Kochi", "Coimbatore", "Lucknow", "Nagpur", "Bhubaneswar"]
+
+
+def overpass_urls():
+    """OVERPASS_URL may list several servers (comma separated); later ones are fallbacks."""
+    return [u.strip() for u in settings.OVERPASS_URL.split(",") if u.strip()]
 
 
 def overpass_query(lat, lng, radius_m):
@@ -78,10 +93,14 @@ class Command(BaseCommand):
         parser.add_argument("--radius-km", type=float, default=15)
         parser.add_argument("--file", help="Read an Overpass JSON response from this file instead of the network")
         parser.add_argument("--pause", type=float, default=8, help="Seconds between Overpass requests (be polite)")
+        parser.add_argument("--missing-only", action="store_true",
+                            help="Skip cities imported before (resume an interrupted import)")
+        parser.add_argument("--retries", type=int, default=2, help="Extra attempts per city across the Overpass servers")
 
     def handle(self, *args, **opts):
         if opts["all_cities"]:
-            cities = list(City.objects.all())
+            rank = {n.lower(): i for i, n in enumerate(PRIORITY)}
+            cities = sorted(City.objects.all(), key=lambda c: (rank.get(c.name.lower(), len(rank)), c.name))
         else:
             cities = []
             for name in opts["city"]:
@@ -94,33 +113,72 @@ class Command(BaseCommand):
         if opts["file"] and len(cities) != 1:
             raise CommandError("--file works with exactly one --city.")
 
+        if opts["missing_only"]:
+            cities = [c for c in cities if c.osm_imported_at is None]
+            if not cities:
+                self.stdout.write("Every city has been imported already.")
+                return
+
         cats = {c.slug: c for c in Category.objects.all()}
+        done = failed = 0
         for i, city in enumerate(cities):
             if i and not opts["file"]:
                 time.sleep(opts["pause"])
-            data = self.load(city, opts)
+            self.keep_awake()
+            try:
+                data = self.load(city, opts)
+            except CommandError as exc:
+                if len(cities) == 1:
+                    raise
+                # One busy or failed request must not stop the whole import: log it and move on.
+                # The city stays "not imported", so the next --missing-only run retries it.
+                failed += 1
+                self.stderr.write(str(exc))
+                continue
             created, updated, hidden = self.store(city, data.get("elements", []), cats)
+            City.objects.filter(pk=city.pk).update(osm_imported_at=timezone.now())
+            done += 1
             self.stdout.write(self.style.SUCCESS(
                 f"{city.name}: {created} new, {updated} updated, {hidden} no longer on OSM (hidden)"))
+        self.stdout.write(f"Imported {done} cities, {failed} failed (re-run with --missing-only to retry).")
+
+    def keep_awake(self):
+        """Free hosting plans sleep after ~15 minutes without visitors and kill this import.
+        A request to our own public URL counts as a visit, so the import keeps the server up."""
+        url = os.environ.get("RENDER_EXTERNAL_URL") or (
+            f"https://{os.environ['RAILWAY_PUBLIC_DOMAIN']}" if os.environ.get("RAILWAY_PUBLIC_DOMAIN") else "")
+        if not url:
+            return
+        try:
+            urllib.request.urlopen(f"{url.rstrip('/')}/api/v1/ping/", timeout=10).close()
+        except Exception:
+            pass
 
     def load(self, city, opts):
         if opts["file"]:
             with open(opts["file"], encoding="utf-8") as fh:
                 return json.load(fh)
-        q = overpass_query(city.latitude, city.longitude, int(opts["radius_km"] * 1000))
-        req = urllib.request.Request(
-            settings.OVERPASS_URL, data=urllib.parse.urlencode({"data": q}).encode(),
-            headers={"User-Agent": f"InternConnect/1.0 (+{settings.FRONTEND_URL})"})
-        try:
-            with urllib.request.urlopen(req, timeout=240) as r:
-                return json.load(r)
-        except Exception as exc:  # network errors, 429/504 from a busy Overpass server
-            raise CommandError(f"Overpass request for {city.name} failed: {exc}. Try again later or use --file.")
+        q = urllib.parse.urlencode({"data": overpass_query(city.latitude, city.longitude,
+                                                           int(opts["radius_km"] * 1000))}).encode()
+        servers = overpass_urls()
+        attempts = max(1, opts.get("retries", 2) + 1)
+        last = None
+        for n in range(attempts):
+            url = servers[n % len(servers)]
+            req = urllib.request.Request(url, data=q, headers={"User-Agent": f"InternConnect/1.0 (+{settings.FRONTEND_URL})"})
+            try:
+                with urllib.request.urlopen(req, timeout=240) as r:
+                    return json.load(r)
+            except Exception as exc:  # network errors, 429/504 from a busy Overpass server
+                last = exc
+                if n + 1 < attempts:
+                    time.sleep(min(60, 15 * (n + 1)))
+        raise CommandError(f"Overpass request for {city.name} failed: {last}. Try again later or use --file.")
 
     @transaction.atomic
     def store(self, city, elements, cats):
-        created = updated = 0
-        seen = set()
+        """Upsert one city's offices with a few bulk queries (fast on a remote database)."""
+        rows = {}
         for el in elements:
             tags = el.get("tags") or {}
             if any(k.startswith(("disused", "abandoned", "was:")) for k in tags):
@@ -131,25 +189,32 @@ class Command(BaseCommand):
             lng = el.get("lon", (el.get("center") or {}).get("lon"))
             if not kind or not name or lat is None or lng is None:
                 continue
-            key = (el["type"], int(el["id"]))
-            seen.add(key)
-            defaults = {
+            rows[(el["type"], int(el["id"]))] = {
                 "name": name[:200], "kind": kind, "category": cats.get(slug), "city": city,
                 "address": address_of(tags), "website": clean_url(tags.get("website") or tags.get("contact:website")),
                 "latitude": Decimal(str(lat)).quantize(Decimal("0.000001")),
                 "longitude": Decimal(str(lng)).quantize(Decimal("0.000001")),
             }
-            obj, was_created = CompanyPlace.objects.get_or_create(osm_type=key[0], osm_id=key[1], defaults=defaults)
-            if was_created:
-                created += 1
+        existing = {}
+        ids = [k[1] for k in rows]
+        for i in range(0, len(ids), 1000):
+            for p in CompanyPlace.objects.filter(osm_id__in=ids[i:i + 1000]):
+                existing[(p.osm_type, p.osm_id)] = p
+        new, changed = [], []
+        for key, d in rows.items():
+            obj = existing.get(key)
+            if obj is None:
+                new.append(CompanyPlace(osm_type=key[0], osm_id=key[1], **d))
                 continue
-            for k, v in defaults.items():
+            for k, v in d.items():
                 setattr(obj, k, v)
             if obj.claimed_by_id is None:
                 obj.is_hidden = False
-            obj.save()
-            updated += 1
+            changed.append(obj)
+        CompanyPlace.objects.bulk_create(new, batch_size=500, ignore_conflicts=True)
+        CompanyPlace.objects.bulk_update(changed, ["name", "kind", "category", "city", "address", "website",
+                                                   "latitude", "longitude", "is_hidden"], batch_size=500)
         stale = [p.pk for p in CompanyPlace.objects.filter(city=city, claimed_by__isnull=True, is_hidden=False)
-                 .only("osm_type", "osm_id") if (p.osm_type, p.osm_id) not in seen]
+                 .only("osm_type", "osm_id") if (p.osm_type, p.osm_id) not in rows]
         CompanyPlace.objects.filter(pk__in=stale).update(is_hidden=True)
-        return created, updated, len(stale)
+        return len(new), len(changed), len(stale)
