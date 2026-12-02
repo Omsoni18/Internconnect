@@ -15,7 +15,7 @@ from .models import Category, Internship, Skill
 class CitySerializer(serializers.ModelSerializer):
     class Meta:
         model = City
-        fields = ["id", "name", "state", "latitude", "longitude"]
+        fields = ["id", "name", "district", "state", "kind", "latitude", "longitude"]
 
 
 class CategorySerializer(serializers.ModelSerializer):

@@ -1,3 +1,4 @@
+import PlaceField from "../../components/PlaceField";
 import { useEffect, useRef, useState, type ReactElement } from "react";
 import { CheckField, FormError, SelectField, SubmitButton, TextArea, TextField } from "../../components/fields";
 import { useToast } from "../../components/toast";
@@ -185,7 +186,7 @@ export default function StudentProfile() {
           </div>
           <div className="row gx-3">
             <div className="col-md-6"><TextField label="Full name" value={v.full_name} onChange={(x) => f.set("full_name", x)} error={f.errors.full_name} required /></div>
-            <div className="col-md-6"><SelectField label="Current city" value={v.city} onChange={(x) => f.set("city", x)} empty="Choose a city" options={(meta?.cities || []).map((c) => ({ value: String(c.id), label: `${c.name}, ${c.state}` }))} error={f.errors.city} /></div>
+            <div className="col-md-6"><PlaceField label="Current city, town or village" value={v.city} onChange={(x) => f.set("city", x)} error={f.errors.city} /></div>
             <div className="col-12"><TextField label="Headline" value={v.headline} onChange={(x) => f.set("headline", x)} maxLength={140} placeholder="e.g. Final-year B.Com student interested in finance" error={f.errors.headline} /></div>
             <div className="col-12"><TextArea label="About you" value={v.bio} onChange={(x) => f.set("bio", x)} maxLength={1500} error={f.errors.bio} /></div>
             <div className="col-md-6"><TextField label="Date of birth" type="date" value={v.date_of_birth} onChange={(x) => f.set("date_of_birth", x)} error={f.errors.date_of_birth} /></div>

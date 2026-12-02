@@ -524,3 +524,21 @@ img, video, iframe { max-width: 100%; }
 .map-loading { position: absolute; inset: 0; z-index: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
   text-align: center; padding: 1.5rem; background: rgba(233, 238, 245, .92); color: var(--ic-navy-900); font-weight: 600; pointer-events: none; }
 .map-loading .btn { pointer-events: auto; }
+/* ---------------------------------------------------------------- place picker (any city / town / village) */
+.place-field { position: relative; }
+.place-field .form-control { padding-left: 2.1rem; padding-right: 2.2rem; }
+.place-field-icon { position: absolute; left: .75rem; top: 50%; transform: translateY(-50%); color: var(--ic-muted); pointer-events: none; }
+.place-field-busy { position: absolute; right: .8rem; top: 50%; margin-top: -.5rem; color: var(--ic-muted); }
+.place-field-clear { position: absolute; right: .35rem; top: 50%; transform: translateY(-50%); border: 0; background: transparent; color: var(--ic-muted);
+  width: 32px; height: 32px; border-radius: 8px; }
+.place-field-clear:hover { background: var(--ic-grey-100); }
+.place-suggest { position: absolute; z-index: 30; left: 0; right: 0; top: calc(100% + 4px); list-style: none; margin: 0; padding: .3rem; max-height: 320px;
+  overflow-y: auto; background: #fff; border: 1px solid var(--ic-grey-200); border-radius: 12px; box-shadow: 0 12px 30px -10px rgba(7, 19, 40, .4); }
+.place-suggest button { display: grid; grid-template-columns: 1fr auto; column-gap: .5rem; width: 100%; text-align: left; border: 0; background: transparent;
+  padding: .45rem .6rem; border-radius: 8px; }
+.place-suggest button > span:nth-child(2) { grid-column: 1; }
+.place-suggest .place-kind { grid-column: 2; grid-row: 1 / span 2; align-self: center; font-size: .72rem; color: var(--ic-muted); background: var(--ic-grey-100);
+  border-radius: 999px; padding: .1rem .5rem; }
+.place-suggest button.active, .place-suggest button:hover { background: var(--ic-blue-50); }
+.place-field-sm .form-control { padding-top: .25rem; padding-bottom: .25rem; font-size: .875rem; border-radius: var(--bs-border-radius-sm); }
+.place-field-sm .place-suggest { min-width: 260px; }

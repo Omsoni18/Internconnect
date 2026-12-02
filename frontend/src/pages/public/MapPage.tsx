@@ -1,3 +1,4 @@
+import PlaceField from "../../components/PlaceField";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { ExploreMap } from "../../components/MapView";
@@ -391,6 +392,7 @@ export default function MapPage() {
   const [styleKey, setStyleKey] = useState<MapStyleKey>("streets");
   const [tilt, setTilt] = useState(false);
   const [resetN, setResetN] = useState(0);
+  const [otherPlace, setOtherPlace] = useState("");
   const [places, setPlaces] = useState<MapPlace[]>([]);
   const [zoom, setZoom] = useState(4);
   const [routing, setRouting] = useState(false);
@@ -534,14 +536,10 @@ export default function MapPage() {
               <option value="">Any distance</option>
               {RADII.map((km) => <option key={km} value={km}>Within {km} km</option>)}
             </select>
-            <select className="form-select form-select-sm flex-grow-1 flex-shrink-1 min-w-0" value="" aria-label="Search in another city" onChange={(e) => {
-              const c = meta?.cities.find((x) => String(x.id) === e.target.value);
-              if (c) setOrigin({ label: c.name, at: { lat: Number(c.latitude), lng: Number(c.longitude) } });
-            }}>
-              <option value="">{origin && origin.label !== "you" ? `Around ${origin.label}` : "Search in another city…"}</option>
-              {meta?.cities.map((c) => <option key={c.id} value={c.id}>{c.name}, {c.state}</option>)}
-            </select>
-            {origin && <button type="button" className="btn btn-sm btn-ghost" onClick={() => { setOrigin(null); update({ radius: "" }, false); }} aria-label="Clear location"><i className="bi bi-x-lg" /></button>}
+            <PlaceField label="Search around any city, town or village" hideLabel className="flex-grow-1 flex-shrink-1 min-w-0 mb-0 place-field-sm"
+              value={otherPlace} placeholder={origin && origin.label !== "you" ? `Around ${origin.label}` : "Any city, town or village…"}
+              onChange={(id, p) => { setOtherPlace(id); if (p) setOrigin({ label: p.name, at: { lat: p.lat, lng: p.lng } }); }} />
+            {origin && <button type="button" className="btn btn-sm btn-ghost" onClick={() => { setOrigin(null); setOtherPlace(""); update({ radius: "" }, false); }} aria-label="Clear location"><i className="bi bi-x-lg" /></button>}
           </div>
         </div>
 

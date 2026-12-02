@@ -100,11 +100,12 @@ class Command(BaseCommand):
     def handle(self, *args, **opts):
         if opts["all_cities"]:
             rank = {n.lower(): i for i, n in enumerate(PRIORITY)}
-            cities = sorted(City.objects.all(), key=lambda c: (rank.get(c.name.lower(), len(rank)), c.name))
+            # Major cities only: the gazetteer's 5 lakh towns and villages are far too many to query.
+            cities = sorted(City.objects.filter(is_major=True), key=lambda c: (rank.get(c.name.lower(), len(rank)), c.name))
         else:
             cities = []
             for name in opts["city"]:
-                c = City.objects.filter(name__iexact=name).first()
+                c = City.objects.filter(name__iexact=name).order_by("-is_major", "-population").first()
                 if not c:
                     raise CommandError(f"Unknown city {name!r}. Use a name from the cities table.")
                 cities.append(c)

@@ -1,7 +1,9 @@
 import uuid
 
 from django.conf import settings
+from django.contrib.postgres.indexes import OpClass
 from django.db import models
+from django.db.models.functions import Upper
 
 
 class TimeStampedModel(models.Model):
@@ -20,10 +22,26 @@ class UUIDModel(TimeStampedModel):
 
 
 class City(models.Model):
-    """Indian city reference data with coordinates (used for distance search)."""
+    """Every Indian city, town and village with its district, state and coordinates.
+
+    The original ~200 reference cities are ``is_major`` (shown in short lists, used for the
+    OpenStreetMap office import). The rest come from the GeoNames gazetteer
+    (``import_india_places``, CC BY 4.0) and are found with the type-to-search place API.
+    """
+
+    class Kind(models.TextChoices):
+        CITY = "city", "City"
+        TOWN = "town", "Town"
+        VILLAGE = "village", "Village"
+        LOCALITY = "locality", "Locality"
 
     name = models.CharField(max_length=100)
-    state = models.CharField(max_length=100, db_index=True)
+    district = models.CharField(max_length=100, blank=True)
+    state = models.CharField(max_length=100)
+    kind = models.CharField(max_length=10, choices=Kind.choices, default=Kind.CITY)
+    population = models.PositiveIntegerField(null=True, blank=True)
+    is_major = models.BooleanField(default=False)
+    geonames_id = models.PositiveIntegerField(null=True, blank=True, unique=True)
     latitude = models.DecimalField(max_digits=9, decimal_places=6)
     longitude = models.DecimalField(max_digits=9, decimal_places=6)
     osm_imported_at = models.DateTimeField(null=True, blank=True, editable=False,
@@ -32,10 +50,31 @@ class City(models.Model):
     class Meta:
         ordering = ["name"]
         verbose_name_plural = "cities"
-        constraints = [models.UniqueConstraint(fields=["name", "state"], name="uniq_city_state")]
+        constraints = [models.UniqueConstraint(fields=["name", "state"], condition=models.Q(geonames_id__isnull=True),
+                                               name="uniq_city_state")]
+        indexes = [
+            # Type-to-search: UPPER(name) LIKE 'DABH%' uses this index.
+            models.Index(OpClass(Upper("name"), name="text_pattern_ops"), name="city_name_prefix"),
+            models.Index(fields=["state", "district"], name="city_state_district"),
+            # Only ~200 major cities: a small partial index serves the short lists.
+            models.Index(fields=["name"], condition=models.Q(is_major=True), name="city_major"),
+        ]
 
     def __str__(self):
+        if self.district and not self.is_major and self.district.lower() != self.name.lower():
+            return f"{self.name}, {self.district}, {self.state}"
         return f"{self.name}, {self.state}"
+
+
+class DataImport(models.Model):
+    """Records that a one-off reference data import finished (so boot-time imports become no-ops)."""
+
+    key = models.CharField(max_length=50, unique=True)
+    finished_at = models.DateTimeField(auto_now=True)
+    note = models.CharField(max_length=255, blank=True)
+
+    def __str__(self):
+        return self.key
 
 
 class Report(UUIDModel):

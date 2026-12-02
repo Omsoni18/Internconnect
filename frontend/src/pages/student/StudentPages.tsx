@@ -1,3 +1,4 @@
+import PlaceField from "../../components/PlaceField";
 import { useEffect, useRef, useState, Fragment } from "react";
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { CheckField, FormError, MultiCheck, SelectField, SubmitButton, TextArea, TextField } from "../../components/fields";
@@ -51,7 +52,7 @@ export function Preferences() {
           <FormError text={f.formError} />
           <MultiCheck label="Preferred internship fields" options={meta.categories.map((c) => ({ value: String(c.id), label: c.name }))} value={v.preferred_categories || []} onChange={(x) => f.set("preferred_categories", x)} error={f.errors.preferred_categories} />
           <div className="row gx-3">
-            <div className="col-md-6"><SelectField label="Preferred city" value={v.preferred_city} onChange={(x) => f.set("preferred_city", x)} empty="Any city" options={meta.cities.map((c) => ({ value: String(c.id), label: `${c.name}, ${c.state}` }))} /></div>
+            <div className="col-md-6"><PlaceField label="Preferred city or town" value={v.preferred_city} onChange={(x) => f.set("preferred_city", x)} placeholder="Any – type to choose" error={f.errors.preferred_city} /></div>
             <div className="col-md-6"><TextField label="Include nearby locations within (km)" type="number" min={1} max={500} value={v.search_radius_km} onChange={(x) => f.set("search_radius_km", x)} error={f.errors.search_radius_km} /></div>
             <div className="col-md-6"><MultiCheck label="Work mode" options={meta.choices.work_mode} value={v.preferred_work_modes || []} onChange={(x) => f.set("preferred_work_modes", x)} gridClass="d-flex gap-4 flex-wrap" /></div>
             <div className="col-md-6"><SelectField label="Paid or unpaid" value={v.paid_preference} onChange={(x) => f.set("paid_preference", x)} options={meta.choices.paid_preference} /></div>

@@ -26,8 +26,24 @@ export interface City {
   id: number;
   name: string;
   state: string;
+  district?: string;
+  kind?: string;
   latitude?: string | number;
   longitude?: string | number;
+}
+
+/** Any Indian city, town, village or locality from /geo/places/. */
+export interface Place {
+  id: number;
+  name: string;
+  district: string;
+  state: string;
+  kind: "city" | "town" | "village" | "locality";
+  label: string;
+  population: number | null;
+  is_major: boolean;
+  lat: number;
+  lng: number;
 }
 export interface Category {
   id: number;

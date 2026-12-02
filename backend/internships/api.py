@@ -37,14 +37,17 @@ def _pairs(pairs):
 @permission_classes([AllowAny])
 def meta(request):
     """Reference data and option lists for every form and filter in the SPA."""
-    states = sorted(set(City.objects.values_list("state", flat=True)))
+    from core.places import states as all_states
+    states = all_states()
     from accounts.api import _public_cache
     from accounts.models import User
     from interviews.models import Interview
 
     return _public_cache(Response({
         "categories": CategorySerializer(Category.objects.filter(is_active=True), many=True).data,
-        "cities": CitySerializer(City.objects.all(), many=True).data,
+        # Only the ~200 major cities ship with the app; every other place is type-to-search
+        # (/geo/places/?q=).
+        "cities": CitySerializer(City.objects.filter(is_major=True), many=True).data,
         "states": states,
         "choices": {
             "work_mode": _choices(Internship.WorkMode),

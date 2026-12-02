@@ -4,6 +4,7 @@ import { CheckField, FormError, SelectField, SubmitButton, TextArea, TextField }
 import { internshipPath } from "../../components/InternshipCard";
 import { GalleryManager } from "../../components/Gallery";
 import CompanyReviews from "../../components/Reviews";
+import PlaceField, { usePlace } from "../../components/PlaceField";
 import { PinPicker } from "../../components/MapView";
 import { useToast } from "../../components/toast";
 import { Avatar, Empty, ErrorState, Loading, LogoBox, Pagination, PillTabs, StatCard, Stars, StatusBadge } from "../../components/ui";
@@ -87,6 +88,7 @@ export function CompanyProfile() {
   const toast = useToast();
   const { data, setData } = useApi<any>("/company/profile/");
   const f = useForm<Record<string, any>>({});
+  const cityPlace = usePlace(f.values.city);
   const fileRef = useRef<HTMLInputElement>(null);
   useEffect(() => { if (data) f.setValues({ ...data, industry: data.industry ?? "", city: data.city ?? "", founded_year: data.founded_year ?? "" }); /* eslint-disable-next-line */ }, [data]);
   if (!data || !meta) return <Loading />;
@@ -94,8 +96,7 @@ export function CompanyProfile() {
   const keys = ["name", "tagline", "description", "industry", "website", "company_size", "founded_year", "city", "address", "contact_name", "contact_phone", "linkedin_url", "address_public",
     "specialization", "public_email", "public_phone", "twitter_url", "instagram_url", "facebook_url", "youtube_url"];
   const pin = v.latitude != null && v.latitude !== "" ? { lat: Number(v.latitude), lng: Number(v.longitude) } : null;
-  const cityRow = meta.cities.find((c) => String(c.id) === String(v.city));
-  const cityCenter = cityRow?.latitude != null ? { lat: Number(cityRow.latitude), lng: Number(cityRow.longitude) } : null;
+  const cityCenter = cityPlace ? { lat: cityPlace.lat, lng: cityPlace.lng } : null;
   return (
     <>
       <div className="d-flex justify-content-between align-items-center mb-4 flex-wrap gap-2">
@@ -150,7 +151,7 @@ export function CompanyProfile() {
             <div className="col-md-6"><TextField label="YouTube URL" type="url" value={v.youtube_url} onChange={(x) => f.set("youtube_url", x)} error={f.errors.youtube_url} /></div>
             <div className="col-md-4"><SelectField label="Company size" value={v.company_size} onChange={(x) => f.set("company_size", x)} empty="Choose…" options={meta.choices.company_size} /></div>
             <div className="col-md-4"><TextField label="Founded year" type="number" value={v.founded_year} onChange={(x) => f.set("founded_year", x)} error={f.errors.founded_year} /></div>
-            <div className="col-md-4"><SelectField label="Headquarters city" value={v.city} onChange={(x) => f.set("city", x)} empty="Choose…" options={meta.cities.map((c) => ({ value: String(c.id), label: `${c.name}, ${c.state}` }))} /></div>
+            <div className="col-md-4"><PlaceField label="Headquarters city / town" value={v.city} onChange={(x) => f.set("city", x)} error={f.errors.city} /></div>
             <div className="col-12"><TextField label="Office address" value={v.address} onChange={(x) => f.set("address", x)} /></div>
             <div className="col-12 mb-3">
               <div className="d-flex justify-content-between align-items-end flex-wrap gap-2 mb-2">
@@ -193,11 +194,11 @@ function BranchManager() {
   const { data, reload } = useApi<{ results: any[] }>("/company/branches/");
   const [editing, setEditing] = useState<string | "new" | null>(null);
   const f = useForm<typeof EMPTY_BRANCH>(EMPTY_BRANCH);
+  const cityPlace = usePlace(f.values.city);
   if (!meta) return null;
   const v = f.values;
   const pin = v.latitude ? { lat: Number(v.latitude), lng: Number(v.longitude) } : null;
-  const cityRow = meta.cities.find((c) => String(c.id) === String(v.city));
-  const center = cityRow?.latitude != null ? { lat: Number(cityRow.latitude), lng: Number(cityRow.longitude) } : null;
+  const center = cityPlace ? { lat: cityPlace.lat, lng: cityPlace.lng } : null;
   const setPin = (p: { lat: number; lng: number }) => f.setValues((x) => ({ ...x, latitude: p.lat.toFixed(6), longitude: p.lng.toFixed(6) }));
   const open = (b?: any) => {
     f.setErrors({});
@@ -237,7 +238,7 @@ function BranchManager() {
           <FormError text={f.formError} />
           <div className="row gx-3">
             <div className="col-md-6"><TextField label="Office name" value={v.name} onChange={(x) => f.set("name", x)} error={f.errors.name} placeholder="e.g. Whitefield office" maxLength={100} required /></div>
-            <div className="col-md-6"><SelectField label="City" value={v.city} onChange={(x) => f.set("city", x)} empty="Choose…" error={f.errors.city} options={meta.cities.map((c) => ({ value: String(c.id), label: `${c.name}, ${c.state}` }))} required /></div>
+            <div className="col-md-6"><PlaceField label="City, town or village" value={v.city} onChange={(x) => f.set("city", x)} error={f.errors.city} required /></div>
             <div className="col-12"><TextField label="Address" value={v.address} onChange={(x) => f.set("address", x)} error={f.errors.address} maxLength={255} required /></div>
           </div>
           <div className="d-flex justify-content-between align-items-end mb-2 flex-wrap gap-2">
@@ -478,7 +479,7 @@ export function ListingForm({ kind: kindProp = "internship" }: { kind?: "interns
               )}
               {!v.branch && (
                 <>
-                  <div className="col-md-4"><SelectField label="City" value={v.city} onChange={(x) => f.set("city", x)} empty="Choose a city" options={meta.cities.map((c) => ({ value: String(c.id), label: `${c.name}, ${c.state}` }))} error={f.errors.city} required /></div>
+                  <div className="col-md-4"><PlaceField label="City, town or village" value={v.city} onChange={(x) => f.set("city", x)} error={f.errors.city} required /></div>
                   <div className="col-md-8"><TextField label="Address" value={v.address} onChange={(x) => f.set("address", x)} /></div>
                 </>
               )}

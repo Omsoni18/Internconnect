@@ -56,6 +56,7 @@ class InternshipSearchForm(forms.Form):
     near = forms.ModelChoiceField(
         queryset=City.objects.all(), required=False, empty_label="Choose a city", label="Distance from"
     )
+    district = forms.CharField(required=False, max_length=100)
     near_point = forms.CharField(required=False, max_length=40, help_text="lat,lng - distance from an exact spot")
     paid = forms.ChoiceField(choices=PAID_CHOICES, required=False, label="Paid / unpaid")
     stipend_min = forms.TypedChoiceField(choices=STIPEND_CHOICES, required=False, coerce=int, empty_value=None,
@@ -71,7 +72,8 @@ class InternshipSearchForm(forms.Form):
 
     def __init__(self, *args, default_near=None, **kwargs):
         super().__init__(*args, **kwargs)
-        states = City.objects.order_by("state").values_list("state", flat=True).distinct()
+        from core.places import states as all_states
+        states = all_states()
         self.fields["state"].choices = [("", "Any state")] + [(s, s) for s in states]
         self.default_near = default_near
 
@@ -168,7 +170,7 @@ def search_internships(params, base_qs=None):
         if loc.lower() in ("remote", "work from home", "wfh"):
             qs = qs.filter(work_mode=Internship.WorkMode.REMOTE)
         else:
-            qs = qs.filter(Q(city__name__icontains=loc) | Q(city__state__icontains=loc))
+            qs = qs.filter(Q(city__name__icontains=loc) | Q(city__district__icontains=loc) | Q(city__state__icontains=loc))
     if p.get("skills"):
         names = [s.strip() for s in p["skills"].split(",") if s.strip()][:10]
         if names:
@@ -185,6 +187,8 @@ def search_internships(params, base_qs=None):
         qs = qs.filter(city=p["city"])
     if p.get("state"):
         qs = qs.filter(city__state=p["state"])
+    if p.get("district"):
+        qs = qs.filter(city__district__iexact=p["district"])
     if p.get("paid") == "paid":
         qs = qs.filter(is_paid=True)
     elif p.get("paid") == "unpaid":

@@ -170,6 +170,10 @@ export function Footer() {
           <span>© {new Date().getFullYear()} InternConnect. All rights reserved.</span>
           <span>InternConnect never charges students to apply. <Link to="/safety">Report a fee request</Link>.</span>
         </div>
+        <div className="small mt-2 opacity-75">
+          Maps and offices © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a> ·
+          Place names © <a href="https://www.geonames.org" target="_blank" rel="noopener noreferrer">GeoNames</a> (CC BY 4.0)
+        </div>
       </div>
     </footer>
   );

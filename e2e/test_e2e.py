@@ -105,6 +105,14 @@ OFFLINE_STYLE = json.dumps({"version": 8, "sources": {}, "layers": [
     {"id": "bg", "type": "background", "paint": {"background-color": "#e8ecf1"}}]})
 
 
+def pick_place(scope, label, text, choice):
+    """Type into a place picker and choose the suggestion whose text starts with `choice`."""
+    box = scope.get_by_role("combobox", name=label)
+    box.fill(text)
+    scope.locator(".place-suggest button", has_text=choice).first.click()
+    expect(box).to_have_value(re.compile(re.escape(choice)))
+
+
 def new_page(browser, mobile=False):
     ctx = browser.new_context(
         viewport={"width": 390, "height": 844} if mobile else {"width": 1366, "height": 900},
@@ -200,7 +208,7 @@ def main():
             c.goto(f"{BASE}/company/profile")
             c.get_by_label("Tagline").fill("Analytics for Bharat's small businesses")
             c.get_by_label("About the company").fill("We build data tools for MSMEs across India.")
-            c.get_by_label("Headquarters city").select_option(label="Bengaluru, Karnataka")
+            pick_place(c, "Headquarters city / town", "Bengal", "Bengaluru")
             c.get_by_label("Website").fill("https://nimbuslabs.in")
             c.get_by_role("button", name="Save profile").click()
             toast(c, "Company profile updated")
@@ -218,7 +226,7 @@ def main():
             c.get_by_label("Responsibilities").fill("Clean datasets\nBuild Power BI dashboards")
             c.get_by_label("Required skills").fill("Excel, SQL, Power BI")
             c.get_by_label("Duration (months)").fill("3")
-            c.get_by_label("City").select_option(label="Bengaluru, Karnataka")
+            pick_place(c, "City, town or village", "Bengal", "Bengaluru")
             c.get_by_label("Application deadline").fill(time.strftime("%Y-%m-%d", time.localtime(time.time() + 20 * 86400)))
             c.get_by_label("Maximum stipend (₹/month)").fill("15000")
             c.get_by_label("Minimum stipend (₹/month)").fill("12000")
@@ -293,7 +301,7 @@ def main():
         @step("Student fills profile, education and preferences")
         def _():
             s.get_by_label("Headline").fill("Final-year B.Com student who loves data")
-            s.get_by_label("Current city").select_option(label="Mumbai, Maharashtra")
+            pick_place(s, "Current city, town or village", "Mumb", "Mumbai")
             s.get_by_label("Skills").fill("Excel, SQL")
             s.get_by_role("button", name="Save details").click()
             toast(s, "Profile updated")
@@ -307,7 +315,7 @@ def main():
             expect(s.get_by_text("University of Mumbai")).to_be_visible()
             s.goto(f"{BASE}/student/preferences")
             s.get_by_label("Computer Science & IT").check()
-            s.get_by_label("Preferred city").select_option(label="Mumbai, Maharashtra")
+            pick_place(s, "Preferred city or town", "Mumb", "Mumbai")
             s.get_by_role("button", name="Save preferences").click()
             expect(s).to_have_url(re.compile("/student/dashboard"))
             shot(s, "05-student-dashboard")
@@ -321,7 +329,7 @@ def main():
             expect(s).to_have_url(re.compile(RUN))
             expect(s.get_by_text(re.compile(r"^1 internship found"))).to_be_visible()
             expect(s.get_by_role("link", name=LISTING)).to_be_visible()
-            s.get_by_label("Distance from").select_option(label="Mumbai, Maharashtra")
+            pick_place(s, "Distance from", "Mumb", "Mumbai")
             s.get_by_label("Distance", exact=True).select_option(label="Within 50 km")
             s.get_by_role("button", name="Apply filters").click()
             expect(s.get_by_text("No internships match these filters")).to_be_visible()  # Bengaluru is ~845 km away
@@ -434,7 +442,7 @@ def main():
             c.goto(f"{BASE}/company/profile")
             c.get_by_role("button", name="Add office").click()
             c.get_by_label("Office name").fill("Andheri office")
-            c.locator("#offices").get_by_label("City").select_option(label="Mumbai, Maharashtra")
+            pick_place(c.locator("#offices"), "City, town or village", "Mumb", "Mumbai")
             c.locator("#offices").get_by_label("Address").fill("Andheri East, Mumbai 400069")
             c.wait_for_timeout(1200)  # the pin map glides to the chosen city first
             c.locator("#offices .pin-picker").click(position={"x": 200, "y": 150})

@@ -1,3 +1,4 @@
+import PlaceField from "../../components/PlaceField";
 import { useEffect, useState } from "react";
 import { useToast } from "../../components/toast";
 import { locateMe } from "../../lib/maps";
@@ -9,7 +10,7 @@ import { useApi, useDocumentTitle, useQueryState } from "../../lib/hooks";
 import { useMeta } from "../../lib/meta";
 import type { InternshipCard as Card, Paginated } from "../../lib/types";
 
-const FILTER_KEYS = ["category", "skills", "company", "work_mode", "state", "city", "near", "near_point", "distance", "paid",
+const FILTER_KEYS = ["category", "skills", "company", "work_mode", "state", "district", "city", "near", "near_point", "distance", "paid",
   "stipend_min", "salary_min", "duration", "internship_type", "qualification", "experience", "deadline_within"];
 
 export default function Search({ kind = "internship" }: { kind?: "internship" | "job" }) {
@@ -49,8 +50,8 @@ export default function Search({ kind = "internship" }: { kind?: "internship" | 
 
   const ch = meta?.choices || {};
   const set = (k: string) => (v: any) => setDraft((d) => ({ ...d, [k]: v }));
-  const cities = (meta?.cities || []).filter((c) => !draft.state || c.state === draft.state).map((c) => ({ value: String(c.id), label: c.name }));
-  const allCities = (meta?.cities || []).map((c) => ({ value: String(c.id), label: `${c.name}, ${c.state}` }));
+  const { data: districtData } = useApi<{ results: string[] }>(draft.state ? "/geo/districts/" : null, { state: draft.state });
+  const districts = districtData?.results;
   const activeCount = FILTER_KEYS.filter((k) => query[k] && String(query[k]).length).length;
 
   const filters = (
@@ -61,8 +62,9 @@ export default function Search({ kind = "internship" }: { kind?: "internship" | 
         <TextField label="Company" value={draft.company} onChange={set("company")} />
         <MultiCheck label="Work mode" options={ch.work_mode || []} value={draft.work_mode || []} onChange={set("work_mode")} gridClass="d-grid gap-1" />
         <hr />
-        <SelectField label="State" value={draft.state} onChange={(v) => setDraft((d) => ({ ...d, state: v, city: "" }))} empty="Any state" options={(meta?.states || []).map((s) => ({ value: s, label: s }))} />
-        <SelectField label="City" value={draft.city} onChange={set("city")} empty="Any city" options={cities} />
+        <SelectField label="State" value={draft.state} onChange={(v) => setDraft((d) => ({ ...d, state: v, district: "", city: "" }))} empty="Any state" options={(meta?.states || []).map((s) => ({ value: s, label: s }))} />
+        {draft.state && <SelectField label="District" value={draft.district} onChange={set("district")} empty="Any district" options={(districts || []).map((d) => ({ value: d, label: d }))} />}
+        <PlaceField label="City, town or village" value={draft.city} onChange={(id) => setDraft((d) => ({ ...d, city: id }))} state={draft.state || undefined} placeholder="Any – type to choose" />
         {draft.near_point ? (
           <div className="mb-3">
             <div className="form-label">Distance from</div>
@@ -71,7 +73,7 @@ export default function Search({ kind = "internship" }: { kind?: "internship" | 
           </div>
         ) : (
           <>
-            <SelectField label="Distance from" value={draft.near} onChange={set("near")} empty="Choose a city" options={allCities} />
+            <PlaceField label="Distance from" value={draft.near} onChange={(id) => setDraft((d) => ({ ...d, near: id }))} placeholder="Type a city, town or village" />
             <button type="button" className="btn btn-outline-primary btn-sm w-100 mb-3 mt-n2" onClick={nearMe} disabled={locating}>
               {locating ? <span className="spinner-border spinner-border-sm me-1" /> : <i className="bi bi-crosshair me-1" />}Use my location
             </button>

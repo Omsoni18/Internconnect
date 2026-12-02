@@ -6,7 +6,7 @@ from adminpanel import api as admin_api
 from applications import api as applications
 from companies import api as companies
 from companies import reviews as company_reviews
-from core import geo
+from core import geo, places
 from internships import api as internships
 from interviews import api as interviews
 from notifications import api as notifications
@@ -100,6 +100,10 @@ urlpatterns = [
     path("geo/search/", geo.search),
     path("geo/route/", geo.route),
     path("geo/reverse/", geo.reverse),
+    path("geo/places/", places.search),
+    path("geo/places/<int:pk>/", places.detail),
+    path("geo/states/", places.state_list),
+    path("geo/districts/", places.district_list),
     path("places/<uuid:pk>/", companies.place_detail),
     path("places/<uuid:pk>/claim/", companies.place_claim),
     path("companies/<slug:slug>/", companies.public_profile),
