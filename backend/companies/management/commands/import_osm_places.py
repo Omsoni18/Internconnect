@@ -9,9 +9,11 @@ Data © OpenStreetMap contributors, available under the Open Database License (O
 Imported places carry no internships, ratings or reviews: those only exist once the real
 company joins InternConnect and is verified.
 """
+import gzip
 import json
 import math
 import os
+from pathlib import Path
 import time
 import urllib.parse
 import urllib.request
@@ -111,6 +113,19 @@ def record_error(msg):
     DataImport.objects.update_or_create(key="osm-last-error", defaults={"note": msg[:255]})
 
 
+def city_file(directory, city):
+    """data/osm/<city>-<state>.json.gz: one saved Overpass response per city."""
+    from django.utils.text import slugify
+    return Path(directory) / f"{slugify(city.name)}-{slugify(city.state)}.json.gz"
+
+
+def manifest_stamp(directory):
+    try:
+        return json.loads((Path(directory) / "manifest.json").read_text())["generated_at"]
+    except (OSError, ValueError, KeyError):
+        return ""
+
+
 class Command(BaseCommand):
     help = "Import real offices from OpenStreetMap (Overpass API) as unclaimed map listings."
 
@@ -123,6 +138,9 @@ class Command(BaseCommand):
         parser.add_argument("--missing-only", action="store_true",
                             help="Skip cities imported before (resume an interrupted import)")
         parser.add_argument("--retries", type=int, default=2, help="Extra attempts per city across the Overpass servers")
+        parser.add_argument("--dump-dir", help="Only download: save each city's Overpass response to this folder "
+                                               "(run where Overpass is reachable, e.g. GitHub Actions)")
+        parser.add_argument("--from-dir", help="Import the saved responses in this folder; no network requests")
 
     def handle(self, *args, **opts):
         if opts["all_cities"]:
@@ -141,6 +159,21 @@ class Command(BaseCommand):
         if opts["file"] and len(cities) != 1:
             raise CommandError("--file works with exactly one --city.")
 
+        if opts["dump_dir"]:
+            return self.dump(cities, opts)
+        from_dir = opts["from_dir"]
+        stamp = manifest_stamp(from_dir) if from_dir else ""
+        if from_dir:
+            from core.models import DataImport
+            seen = DataImport.objects.filter(key="osm-files").values_list("note", flat=True).first()
+            if stamp and stamp != seen:
+                # A newer download is in the repo: refresh every city from it, not just missing ones.
+                opts["missing_only"] = False
+            cities = [c for c in cities if city_file(from_dir, c).exists()]
+            if not cities:
+                self.stdout.write(f"No saved city files in {from_dir}.")
+                return
+
         if opts["missing_only"]:
             cities = [c for c in cities if c.osm_imported_at is None]
             if not cities:
@@ -150,7 +183,7 @@ class Command(BaseCommand):
         cats = {c.slug: c for c in Category.objects.all()}
         done = failed = 0
         for i, city in enumerate(cities):
-            if i and not opts["file"]:
+            if i and not (opts["file"] or from_dir):
                 time.sleep(opts["pause"])
             self.keep_awake()
             self.current = city.name
@@ -173,6 +206,9 @@ class Command(BaseCommand):
             self.stdout.write(self.style.SUCCESS(
                 f"{city.name}: {created} new, {updated} updated, {hidden} no longer on OSM (hidden)"))
         record_progress(f"Run finished: {done} cities imported, {failed} failed")
+        if from_dir and stamp and not failed:
+            from core.models import DataImport
+            DataImport.objects.update_or_create(key="osm-files", defaults={"note": stamp})
         self.stdout.write(f"Imported {done} cities, {failed} failed (re-run with --missing-only to retry).")
 
     def keep_awake(self):
@@ -187,7 +223,37 @@ class Command(BaseCommand):
         except Exception:
             pass
 
+    def dump(self, cities, opts):
+        out = Path(opts["dump_dir"])
+        out.mkdir(parents=True, exist_ok=True)
+        saved = failed = 0
+        for i, city in enumerate(cities):
+            if i:
+                time.sleep(opts["pause"])
+            self.current = city.name
+            try:
+                data = self.load(city, {**opts, "file": None, "from_dir": None})
+            except CommandError as exc:
+                failed += 1  # keep the previous file for this city, if any
+                self.stderr.write(str(exc))
+                continue
+            elements = [el for el in data.get("elements", []) if classify(el.get("tags") or {})[0]]
+            with gzip.open(city_file(out, city), "wt", encoding="utf-8") as fh:
+                json.dump({"elements": elements}, fh, separators=(",", ":"), sort_keys=True)
+            saved += 1
+            self.stdout.write(f"{city.name}: {len(elements)} places saved")
+        if saved:
+            (out / "manifest.json").write_text(json.dumps(
+                {"generated_at": timezone.now().strftime("%Y-%m-%dT%H:%M:%SZ"), "source": "OpenStreetMap (ODbL)",
+                 "cities": len(list(out.glob("*.json.gz")))}, indent=1) + "\n")
+        self.stdout.write(f"Saved {saved} cities, {failed} failed.")
+        if failed and not saved:
+            raise CommandError("Nothing could be downloaded.")
+
     def load(self, city, opts):
+        if opts.get("from_dir"):
+            with gzip.open(city_file(opts["from_dir"], city), "rt", encoding="utf-8") as fh:
+                return json.load(fh)
         if opts["file"]:
             with open(opts["file"], encoding="utf-8") as fh:
                 return json.load(fh)

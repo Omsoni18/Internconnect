@@ -1,0 +1,53 @@
+# Downloads real offices (OpenStreetMap, via Overpass) for every major city and commits them to
+# backend/data/osm/. Public Overpass servers often don't answer free cloud hosts like Render, so the
+# server imports these files on boot instead of calling Overpass itself (see backend/start.sh).
+# Run it from the Actions tab ("Run workflow"); it also refreshes the data once a month.
+name: OSM offices
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 3 1 * *"   # 03:17 UTC on the 1st of each month
+
+permissions:
+  contents: write
+
+concurrency: osm-offices
+
+jobs:
+  download:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    services:
+      db:
+        image: postgis/postgis:16-3.4
+        env:
+          POSTGRES_USER: internconnect
+          POSTGRES_PASSWORD: internconnect
+          POSTGRES_DB: internconnect
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U internconnect" --health-interval 5s --health-retries 10
+    env:
+      SECRET_KEY: osm-download-only-0123456789abcdefghijklmnopqrstuvwxyz
+      DATABASE_URL: postgres://internconnect:internconnect@localhost:5432/internconnect
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip, cache-dependency-path: backend/requirements.txt }
+      - run: sudo apt-get update && sudo apt-get install -y libmagic1
+      - run: pip install -r backend/requirements.txt
+      - name: Download offices for every major city
+        working-directory: backend
+        run: |
+          python manage.py migrate --noinput   # loads the reference city list
+          python manage.py import_osm_places --all-cities --dump-dir data/osm --pause 5
+      - name: Commit the files
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add backend/data/osm
+          if git diff --cached --quiet; then echo "No changes"; exit 0; fi
+          git commit -m "Update OpenStreetMap offices (data/osm)"
+          git pull --rebase origin main
+          git push origin HEAD:main

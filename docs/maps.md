@@ -42,3 +42,11 @@ Attribution "© OpenStreetMap contributors" is shown on every map and route, as 
 1. **OSRM:** download `india-latest.osm.pbf` from Geofabrik, then `osrm-extract -p car.lua`, `osrm-partition`, `osrm-customize`, `osrm-routed --algorithm mld`. Repeat for `bicycle.lua` and `foot.lua`. Set `ROUTER_URL=https://osrm.example.in/{mode}/route/v1/driving/{coords}` and map `{mode}` (car, bike, foot) to each instance in your reverse proxy.
 2. **Photon:** run `komoot/photon` with an India import and set `GEOCODER_URL=https://photon.example.in/api/`, `REVERSE_GEOCODER_URL=https://photon.example.in/reverse`.
 3. **Tiles:** Protomaps (single PMTiles file on R2) or OpenMapTiles; set `VITE_MAP_STYLE_*`.
+
+## Office data: why it comes from GitHub Actions
+
+Public Overpass servers often don't answer requests from free cloud hosts (on Render every request timed out, even for small areas). So the **OSM offices** workflow (`.github/workflows/osm-offices.yml`) downloads every major city's offices on a GitHub runner and commits them to `backend/data/osm/` (one `.json.gz` per city plus `manifest.json`). On boot, `start.sh` imports from that folder with `import_osm_places --from-dir data/osm`, which needs no network. When a newer download lands (new `generated_at` in the manifest), every city is refreshed from it once.
+
+- Run it now: GitHub → Actions → **OSM offices** → Run workflow. It also runs on the 1st of each month.
+- Progress on the live server: `GET /api/v1/status/data/` (`office_import_now`, `office_cities_done`, `version`).
+- Without the files, the server falls back to querying Overpass directly (`OVERPASS_URL`).

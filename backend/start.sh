@@ -17,6 +17,9 @@ fi
 if [ -n "$IMPORT_OSM_CITIES" ]; then
   if [ "$IMPORT_OSM_CITIES" = "all" ]; then OSM_ARGS="--all-cities"; else
     OSM_ARGS=""; IFS=','; for c in $IMPORT_OSM_CITIES; do OSM_ARGS="$OSM_ARGS --city '$(echo "$c" | xargs)'"; done; unset IFS; fi
+  # Public Overpass servers often don't answer free cloud hosts, so the offices are downloaded by
+  # the "OSM offices" GitHub Action into data/osm/ and imported from there (no network needed).
+  if [ -f data/osm/manifest.json ]; then OSM_ARGS="$OSM_ARGS --from-dir data/osm"; fi
 fi
 # One background job, one step at a time, so the free 512 MB instance isn't overloaded.
 (

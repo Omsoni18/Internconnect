@@ -1,3 +1,4 @@
+from pathlib import Path
 import json
 import tempfile
 from io import StringIO
@@ -119,6 +120,35 @@ class PlacesTests(BaseTestCase):
         status = self.client.get("/api/v1/status/data/").json()
         self.assertIn("Run finished: 1 cities imported", status["office_import_now"]["note"])
         self.assertIsNotNone(City.objects.get(pk=self.mumbai.pk).osm_imported_at)
+
+    def test_dump_then_import_from_saved_files(self):
+        """GitHub Actions downloads the offices into files; the server imports them with no network."""
+        import io
+        import tempfile
+        from unittest import mock
+
+        from core.models import City
+        with tempfile.TemporaryDirectory() as d:
+            with mock.patch("urllib.request.urlopen", side_effect=lambda *a, **k: io.BytesIO(json.dumps(OVERPASS).encode())), \
+                    mock.patch("time.sleep"):
+                out = StringIO()
+                call_command("import_osm_places", "--city", "Mumbai", "--dump-dir", d, stdout=out)
+            self.assertIn("Saved 1 cities, 0 failed", out.getvalue())
+            self.assertEqual(CompanyPlace.objects.count(), 0)  # dump only, nothing stored
+            with mock.patch("urllib.request.urlopen", side_effect=AssertionError("no network")):
+                call_command("import_osm_places", "--all-cities", "--missing-only", "--from-dir", d, stdout=StringIO())
+                self.assertEqual(CompanyPlace.objects.filter(is_hidden=False).count(), 2)
+                self.assertIsNotNone(City.objects.get(pk=self.mumbai.pk).osm_imported_at)
+                self.assertIsNone(City.objects.get(pk=self.pune.pk).osm_imported_at)  # no file for Pune
+                # Same files again: nothing to do.
+                out = StringIO()
+                call_command("import_osm_places", "--all-cities", "--missing-only", "--from-dir", d, stdout=out)
+                self.assertIn("imported already", out.getvalue())
+                # A newer download (new manifest stamp) refreshes the cities even though they were imported.
+                (Path(d) / "manifest.json").write_text('{"generated_at": "2099-01-01T00:00:00Z"}')
+                out = StringIO()
+                call_command("import_osm_places", "--all-cities", "--missing-only", "--from-dir", d, stdout=out)
+                self.assertIn("Mumbai: 0 new, 2 updated", out.getvalue())
 
     def test_query_uses_bbox_not_around(self):
         from companies.management.commands.import_osm_places import bbox_around, overpass_query
