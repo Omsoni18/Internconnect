@@ -109,7 +109,8 @@ def pick_place(scope, label, text, choice):
     """Type into a place picker and choose the suggestion whose text starts with `choice`."""
     box = scope.get_by_role("combobox", name=label)
     box.fill(text)
-    scope.locator(".place-suggest button", has_text=choice).first.click()
+    # The suggestion list is rendered in a portal at the end of <body>, not inside `scope`.
+    box.page.locator(".place-pop .place-suggest button", has_text=choice).first.click()
     expect(box).to_have_value(re.compile(re.escape(choice)))
 
 
