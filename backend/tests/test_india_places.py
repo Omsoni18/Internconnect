@@ -30,7 +30,7 @@ ROWS = [
     gn(1273006, "Dabholi", 18.6, 73.1, "PPL", "16", "", 900),           # no district
 ]
 ADMIN1 = "IN.09\tGujarat\tGujarat\t1270770\nIN.21\tOrissa\tOrissa\t1261029\nIN.16\tMaharashtra\tMaharashtra\t1264418\n"
-ADMIN2 = "IN.09.474\tVadodara\tVadodara District\t1253572\nIN.21.1\tPuri\tPuri\t1259184\n"
+ADMIN2 = "IN.09.474\tVadodara\tVadodara District\t1253572\nIN.21.1\tDistrict Puri\tDistrict Puri\t1259184\n"
 
 
 class IndiaPlacesTests(BaseTestCase):
@@ -59,7 +59,8 @@ class IndiaPlacesTests(BaseTestCase):
         self.assertEqual(str(dabhoi), "Dabhoi, Vadodara, Gujarat")
         self.assertEqual(City.objects.get(name="Chandod").kind, "village")
         self.assertEqual(City.objects.get(name="Alkapuri").kind, "locality")
-        self.assertEqual((City.objects.get(name="Puri").state, City.objects.get(name="Puri").kind), ("Odisha", "city"))
+        puri = City.objects.get(name="Puri")
+        self.assertEqual((puri.state, puri.kind, puri.district), ("Odisha", "city", "Puri"))
         self.assertFalse(City.objects.filter(name="Old Fort").exists())
         self.assertTrue(DataImport.objects.filter(key="geonames-in").exists())
         # Re-running adds nothing; --skip-if-done is a no-op.

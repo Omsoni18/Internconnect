@@ -38,6 +38,13 @@ SKIP_CODES = {"PPLH", "PPLQ", "PPLW", "PPLCH"}  # historical, abandoned, destroy
 BATCH = 5000
 
 
+def clean_district(name):
+    """GeoNames spells some districts 'District Etawah' or 'Vadodara District': keep just the name."""
+    for prefix in ("District ", "district "):
+        name = name.removeprefix(prefix)
+    return name.removesuffix(" District").removesuffix(" district").strip()
+
+
 def state_name(raw):
     raw = (raw or "").strip()
     for prefix in ("State of ", "Union Territory of "):
@@ -174,8 +181,7 @@ class Command(BaseCommand):
                 parts = line.rstrip("\n").split("\t")
                 if len(parts) >= 3 and parts[0].startswith(prefix):
                     # Prefer the ASCII name; strip GeoNames' "District" suffix for nicer labels.
-                    name = (parts[2] or parts[1]).strip()
-                    out[parts[0][len(prefix):]] = name.removesuffix(" District").removesuffix(" district")
+                    out[parts[0][len(prefix):]] = clean_district((parts[2] or parts[1]).strip())
         return out
 
     def rows(self, folder):
