@@ -1,8 +1,47 @@
-# Cloudflare setup (DNS, SSL, WAF, Turnstile, R2, caching)
+# Cloudflare setup (DNS, SSL, WAF, Turnstile, R2, caching, monitoring)
 
-This guide assumes the frontend runs on **Vercel** and the API on **Render** (or Railway), with your own domain, for example `internconnect.in`. Replace it with yours everywhere. Cloudflare needs a domain you own. Without one, skip DNS/WAF; Vercel and Render already provide HTTPS and DDoS protection.
+**Current status (December 2026):** the site runs at `internconnect-go.vercel.app` (frontend, Vercel) and `internconnect-lw8j.onrender.com` (API, Render). A `.vercel.app` address belongs to Vercel, so Cloudflare **can't** manage its DNS, SSL, firewall or cache. Vercel already provides HTTPS, a global CDN and DDoS protection for it. Everything below is ready to apply as soon as you **own a domain** (for example `internconnect.in`). Until then, only Turnstile and R2 work.
 
-Use the record values your hosting providers show you. Don't copy IP addresses from guides.
+Beginner note: Cloudflare sits between visitors and your servers only for hostnames whose DNS it controls **and** that are set to "Proxied" (orange cloud). "DNS only" (grey cloud) records just point the name at the server; Cloudflare's firewall and cache don't see that traffic.
+
+## 0. Architecture
+
+```mermaid
+flowchart LR
+    U[Students / companies<br/>browser or phone] -->|https://internconnect.in| CF{{Cloudflare<br/>DNS · SSL · WAF · rate limits · cache}}
+    CF -->|DNS only, grey| V[Vercel CDN<br/>React app /assets/*]
+    V -->|/api/* rewrite| CFAPI{{Cloudflare proxy<br/>api.internconnect.in}}
+    U -.->|optional direct API| CFAPI
+    CFAPI -->|Full strict TLS| R[Render<br/>Django + DRF]
+    R --> DB[(Neon PostgreSQL<br/>+ PostGIS)]
+    R --> R2[(Cloudflare R2<br/>private + public buckets)]
+    R --> BR[Brevo email API]
+    R --> OSM[Photon · OSRM · Overpass<br/>open map services]
+    U -->|map tiles| OFM[OpenFreeMap tiles]
+    U -->|Turnstile widget| TS[Cloudflare Turnstile]
+    R -->|verify token| TS
+```
+
+Without a domain the two Cloudflare boxes disappear: the browser talks to Vercel, and Vercel forwards `/api/*` straight to Render.
+
+### Free vs paid Cloudflare features
+
+| Feature | Free plan | Paid |
+|---|---|---|
+| DNS, Universal SSL, Always HTTPS, TLS 1.3, HTTP/3, Brotli | ✅ | — |
+| DDoS protection (unmetered) | ✅ | — |
+| Free Managed Ruleset (SQLi/XSS signatures) | ✅ | Full Cloudflare Managed + OWASP rulesets: Pro+ |
+| Custom WAF rules | 5 rules | More on Pro / Business |
+| Rate limiting rules | 1 rule (10 s period, IP-based) | More rules, longer periods, more characteristics: Pro+ |
+| Bot Fight Mode | ✅ | Super Bot Fight Mode / Bot Management: Pro+ / Enterprise |
+| Cache rules | 10 rules | More on paid plans |
+| Image optimisation (Polish, resizing) | ❌ | Pro+ / Images subscription |
+| Turnstile | ✅ unlimited | — |
+| R2 storage | 10 GB + 1M writes + 10M reads per month free; **card required** | Beyond the free tier |
+| Web Analytics, Security Events | ✅ (Security Events history is short on Free) | Longer retention, Logpush: Business / Enterprise |
+| Health checks / Load balancing | ❌ | Pro+ / add-on |
+
+Plans and limits change, so check Cloudflare's plans page before relying on a paid feature.
 
 ## 1. Domain and DNS
 
@@ -113,4 +152,88 @@ Configured in Django from `FRONTEND_ORIGINS`: CORS allow-list, CSRF trusted orig
 - [ ] **Rate limit:** 25 quick wrong logins from one IP get blocked; the app shows a friendly lockout message.
 - [ ] **Turnstile:** the widget shows on sign-up; submitting without solving it returns "Please complete the security check".
 - [ ] **R2:** upload a logo and see it load; download a resume as the company (works) and open its URL signed out (fails).
-- [ ] **Caching:** `curl -I https://internconnect.in/api/v1/meta/` shows `cf-cache-status: HIT` on the second call; `/api/v1/auth/me/` never shows HIT.
+- [ ] **Caching:** `curl -I https://internconnect.in/api/v1/meta/` shows `cf-cache-status: HIT` on the second call; `/api/v1/me/` never shows HIT.
+
+
+## 9. Rate limits by endpoint
+
+Cloudflare's free plan allows **one** rate-limiting rule, so use it for sign-in and registration. The API already enforces finer limits itself (DRF throttles, django-axes), which work with or without Cloudflare:
+
+| Endpoint (API v1) | Enforced by the API | Suggested Cloudflare rule (paid plans for all but the first) |
+|---|---|---|
+| `/api/v1/auth/login/`, `/register/`, `/password/reset/`, `/otp/*` | `THROTTLE_AUTH` 20/min per IP, `THROTTLE_OTP` 6/min, lockout after 5 failed logins (1 h), OTP per-number limits | **Free rule:** `starts_with(http.request.uri.path, "/api/v1/auth/")` with method POST, 20 requests / 10 s per IP → Block 10 s |
+| `/api/v1/applications/` (POST) | user throttle 600/min, one application per listing | 20 / 10 s per IP → Managed Challenge |
+| `/api/v1/companies/*/reviews/` (POST) | one review per company per student, 30-day edit window | 5 / 10 s → Block |
+| Uploads (`/student/resumes/`, `/company/profile/logo/`, `/company/photos/`, verification) | size limits: resumes and documents 4 MB, images 2 MB, gallery photos 8 MB; MIME sniffing; images re-encoded | 10 / 10 s → Block |
+| `/api/v1/geo/*` (map search, routes) | `THROTTLE_GEO` 30/min | 60 / 10 s → Managed Challenge |
+| everything else under `/api/` | `THROTTLE_ANON` 300/min, `THROTTLE_USER` 600/min | 100 / 10 s → Managed Challenge |
+
+The Google sign-in endpoint (`POST /api/v1/auth/google/`) receives a token from the browser, not a redirect callback, so no WAF skip rule is needed for it. If you add one, put it first.
+
+## 10. Upload safety (and malware scanning)
+
+Already enforced by the API: content-type sniffing with libmagic (the extension must match the real content), size caps, Pillow verification and re-encoding of images (strips EXIF and anything hidden in the file), random file names, private storage for resumes and documents, and permission-checked downloads (owner, a company the student applied to, or an admin; company downloads are audit-logged).
+
+**Not included: antivirus scanning.** There's no free, reliable option on the free hosting tier. When you move to a paid plan, add a scan step, for example ClamAV in a background worker or a scanning API, before a resume becomes downloadable. Keep uploads under a `quarantine/` prefix until they pass, with an R2 lifecycle rule deleting `quarantine/` objects after 1–7 days.
+
+## 11. Monitoring plan
+
+| What | Where | How often |
+|---|---|---|
+| API up | UptimeRobot (free) on `/api/v1/ping/` every 5 min; Render → Metrics | alerts by email |
+| Errors | Render → Logs (filter `ERROR`, `Brevo rejected`, `geo service error`, `[osm-import]`, `[india-places]`) | daily in launch week, then weekly |
+| Traffic, bandwidth, cache hit ratio | Cloudflare → Analytics & Logs → Traffic; Vercel → Analytics | weekly |
+| Security events (WAF, rate limits, bots) | Cloudflare → Security → Events | daily for the first 2 weeks, then weekly; switch challenges to Block only after 24–48 h of clean events |
+| DNS health | Cloudflare → DNS → Records (zone Active); SSL/TLS → Edge Certificates (Active) | after any change |
+| Database size | Neon → Usage (free tier 0.5 GB; the India places table is about 170 MB) | monthly |
+| Email delivery | Brevo → Transactional → Logs | when users report missing emails |
+
+## 12. Environment variable checklist (no real values here)
+
+| Where | Variable | Notes |
+|---|---|---|
+| Render | `SECRET_KEY`, `JWT_SIGNING_KEY` | long random strings, never shared |
+| Render | `DATABASE_URL`, `DB_SSL_REQUIRE=True` | Neon connection string (pooling off) |
+| Render | `DEBUG=False`, `ALLOWED_HOSTS=.onrender.com` (+ `api.<domain>`) | |
+| Render | `FRONTEND_URL`, `FRONTEND_ORIGINS` | every real frontend URL, comma separated |
+| Render | `NUM_PROXIES` | 2 behind Vercel; +1 if Cloudflare proxies the API |
+| Render | `BREVO_API_KEY` (`xkeysib-…`), `DEFAULT_FROM_EMAIL`, `EMAIL_VERIFICATION=mandatory` | sender must be verified in Brevo |
+| Render | `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY` | optional; the site key reaches the browser via `/api/v1/auth/config/` |
+| Render | `USE_S3=True`, `AWS_STORAGE_BUCKET_NAME`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_S3_ENDPOINT_URL`, `AWS_S3_REGION_NAME=auto` | R2 (or any S3-compatible storage) |
+| Render | `GOOGLE_OAUTH_CLIENT_ID` | optional Google sign-in |
+| Render | `SMS_BACKEND` + Twilio/MSG91 keys | optional phone OTP |
+| Render | `IMPORT_OSM_CITIES=all`, `IMPORT_INDIA_PLACES` (default on) | background data imports |
+| Render | `GEOCODER_URL`, `REVERSE_GEOCODER_URL`, `ROUTER_URL`, `OVERPASS_URL`, `GEONAMES_URL` | only to replace the default open services |
+| Vercel | `VITE_MAP_STYLE_*`, `VITE_MAP_SATELLITE_*` | optional map style overrides; **no secrets ever go in Vercel `VITE_*` variables**, because they end up in browser code |
+
+Placeholders live in `backend/.env.example` and `frontend/.env.example`.
+
+**Maps note:** InternConnect uses open-source maps (MapLibre, OpenStreetMap, Photon, OSRM, PostGIS), so there is no Google Maps key to restrict or bill. Directions hand off to the phone's own maps app (Android lets the user pick Google Maps) or to OpenStreetMap on desktop.
+
+## 13. Security testing checklist
+
+- [ ] `curl -s -o /dev/null -w "%{http_code}" "https://api.<domain>/api/v1/internships/?q=1%27%20OR%201=1--"` returns 200 with no error (parameterised queries) or 403 (WAF): never a 500
+- [ ] 25 rapid wrong logins from one IP → blocked (Cloudflare) or "Too many attempts" (API)
+- [ ] Upload a `.pdf` that is really an `.exe` → rejected
+- [ ] Open a resume URL while signed out, or as another company → 404/403
+- [ ] `curl -I https://<domain>/api/v1/me/` → `Cache-Control: private, no-store` and never `cf-cache-status: HIT`
+- [ ] `curl -I http://<domain>` → 301 to https
+- [ ] Response headers include `Strict-Transport-Security`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, a `Content-Security-Policy`
+- [ ] CORS: `curl -H "Origin: https://evil.example" -I https://api.<domain>/api/v1/meta/` → no `Access-Control-Allow-Origin` for that origin
+- [ ] Student can't open `/company/*` or `/staff/*` pages or their API endpoints
+
+## 14. Troubleshooting
+
+| Symptom | Likely cause | Fix |
+|---|---|---|
+| Zone stuck on "Pending Nameserver Update" | old nameservers still listed, or DNSSEC on at the registrar | keep only Cloudflare's two nameservers; disable DNSSEC at the registrar, re-enable it later from Cloudflare |
+| `ERR_TOO_MANY_REDIRECTS` | SSL mode "Flexible", or Vercel records proxied | set Full (strict); keep Vercel records DNS-only |
+| Error 526 | origin certificate not valid yet (Render custom domain still issuing) | set `api` to DNS-only until Render shows the certificate, then proxy |
+| Vercel "Invalid configuration" | wrong record, or record proxied | copy the exact A/CNAME from Vercel → Domains; grey cloud |
+| Sign-in works, but reload logs you out (403 on `/auth/refresh/`) | the frontend URL is missing from `FRONTEND_ORIGINS` | add every frontend URL on Render and redeploy |
+| "We couldn't reach the InternConnect server" | API asleep (free plan) or `vercel.json` rewrite points to the wrong host | wait ~50 s, check `/api/v1/health/`, fix the rewrite |
+| Verification email missing | Brevo key or sender, or IP blocking | Render Logs → `Brevo`; Brevo → Security → deactivate IP blocking for API keys |
+| Map blank or "couldn't load" | tile server slow or blocked by a network or ad blocker | wait or retry; set `VITE_MAP_STYLE_*` to another provider |
+| No offices on the map | OSM import still running or failed | Render Logs → `[osm-import]`; it resumes on the next boot |
+| A place missing from the place search | India places import not finished | Render Logs → `[india-places]`; resumes on the next boot |
+| Legitimate users challenged too often | rule too strict | Security → Events → find the rule → raise the threshold or use Managed Challenge instead of Block |
