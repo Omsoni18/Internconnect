@@ -15,6 +15,7 @@ import { useApi, useDocumentTitle, useForm, useQueryState } from "../../lib/hook
 import { locateMe } from "../../lib/maps";
 import { useMeta } from "../../lib/meta";
 import type { Interview, Paginated } from "../../lib/types";
+import { educationMeta, educationTitle } from "../../lib/education";
 import { SkillsInput } from "../student/Profile";
 
 // ------------------------------------------------------------------ dashboard
@@ -669,7 +670,7 @@ export function ApplicantDetail() {
             {s.bio && <p className="small text-pre-line">{s.bio}</p>}
             {!!s.skills.length && <><h2 className="section-title h6">Skills</h2><div className="d-flex flex-wrap gap-1 mb-3">{s.skills.map((k: string) => <span key={k} className="chip chip-blue">{k}</span>)}</div></>}
             <h2 className="section-title h6">Education</h2>
-            {s.educations.length ? s.educations.map((e: any) => <div className="small mb-2" key={e.id}><strong>{e.degree}{e.field_of_study && `, ${e.field_of_study}`}</strong><br /><span className="text-muted">{e.institution} · {e.start_year}–{e.is_current ? "present" : e.end_year || ""}{e.grade && ` · ${e.grade}`}</span></div>) : <p className="small text-muted">Not added.</p>}
+            {s.educations.length ? s.educations.map((e: any) => <div className="small mb-2" key={e.id}><strong>{educationTitle(e)}</strong><br /><span className="text-muted">{educationMeta(e)}</span></div>) : <p className="small text-muted">Not added.</p>}
             {!!s.experiences.length && <><h2 className="section-title h6 mt-3">Experience</h2>{s.experiences.map((x: any) => <div className="small mb-2" key={x.id}><strong>{x.role}</strong>, {x.organisation}<br /><span className="text-muted">{fmtDate(x.start_date, { month: "short", year: "numeric" })} – {x.is_current ? "present" : x.end_date ? fmtDate(x.end_date, { month: "short", year: "numeric" }) : ""}</span>{x.description && <div className="text-pre-line">{x.description}</div>}</div>)}</>}
             {!!s.projects.length && <><h2 className="section-title h6 mt-3">Projects</h2>{s.projects.map((p: any) => <div className="small mb-2" key={p.id}><strong>{p.title}</strong>{p.url && <> · <a href={p.url} target="_blank" rel="noopener noreferrer nofollow">link</a></>}<div>{p.description.slice(0, 300)}</div></div>)}</>}
             {!!s.certifications.length && <><h2 className="section-title h6 mt-3">Certifications</h2>{s.certifications.map((c: any) => <div className="small mb-1" key={c.id}>{c.name} <span className="text-muted">· {c.issuer}</span></div>)}</>}
