@@ -88,10 +88,30 @@ Status labels:
 - **Missing:** distance measurement, and a QR code for company locations.
 - **Unavailable until configured:** weather and air quality (need an API key), offline maps, AI natural-language search, and in-map street view (needs a Mapillary token).
 
-## Phases
+## Phases (all in pull request #11)
 
-1. **Directions and navigation (this phase):** route comparison, share links, live in-app navigation with voice, rerouting and arrival, and step locations in the API.
-2. **Discovery:** recent searches, 5 and 100 km radii, coordinate display, a density heatmap of our own listings, and nearby colleges, coworking, libraries, PGs and stations from OSM.
-3. **Saved and personal:** favourite companies, lists with notes, recently viewed, saved routes, and home and college locations.
-4. **Contributions and reviews:** suggest a company, branch or correction, review photos, and extra rating dimensions.
-5. **Routing extras:** multiple stops, search along a route, and route preferences when a router that supports them is configured.
+1. **Directions and navigation (done):** route comparison cards with fastest and shortest labels from real numbers and main roads, a share link, and live in-app navigation. Navigation covers next turn, time and distance left, arrival time, progress, a heading-up camera, voice, off-route rerouting, arrival, and the denied-permission state. GPS is used only while navigating.
+2. **Discovery (done):**
+   - recent searches (on the device, with Clear) and a map-centre coordinate display
+   - an opportunity heatmap
+   - nearby colleges, coworking spaces, libraries, hostels and stations from OpenStreetMap (`core.Amenity`, `/api/v1/geo/amenities/`, imported monthly by the OSM job)
+3. **Saved and personal (done):**
+   - favourite companies with notes
+   - lists with notes (company, internship/job or any place), with a read-only share link
+   - saved routes, home and college starting points, and recently viewed companies (on the device)
+   - all synced through the student's account
+4. **Contributions and reviews (done):**
+   - suggest a missing company, a new branch, a location fix or wrong information, moderated by admins (Staff > Map suggestions). An approved location fix moves the office pin.
+   - up to 4 workplace photos per review
+   - the per-topic ratings already existed
+5. **Routing extras (done):** up to 3 stops (one route, since OSRM has no alternatives with stops) and companies hiring along a route (PostGIS on the route line, 0.5–5 km).
+
+### Still unavailable (no provider configured; never faked)
+- **Routing:** transit directions, live traffic, and avoiding tolls, highways or ferries.
+- **Map layers:** terrain and cycling/transit layers.
+- **Other data services:** weather and air quality, offline maps, AI natural-language search, and in-map street view (needs a Mapillary token).
+- **Live location sharing:** not built. It needs a consent and expiry design first.
+
+### Known data limits
+- Amenities appear after the monthly OSM job has run once with this change: GitHub → Actions → OSM offices → Run workflow, then merge its pull request.
+- "Along this route" counts only companies with an exact office pin (head office or branch). Companies placed only at their city centre are left out on purpose.

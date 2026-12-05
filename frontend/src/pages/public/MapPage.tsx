@@ -292,19 +292,38 @@ function RoutePanel({ target, me, setMe, onClose, onRoute, onFix, start, onShare
   const [route, setRoute] = useState<Route | null>(null);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
+  // Up to 3 stops on the way (OSRM gives one route, no alternatives, when there are stops).
+  const [stops, setStops] = useState<{ label: string; at: LatLng }[]>([]);
+  const [addingStop, setAddingStop] = useState(false);
+  const [stopQ, setStopQ] = useState("");
+  const stopResults = useGeoSearch(addingStop ? stopQ : "", me);
+  const via = stops.map((s) => `${s.at.lat},${s.at.lng}`).join(";");
+  // Companies hiring along the chosen route.
+  const [along, setAlong] = useState<{ km: number; results: any[] } | null>(null);
+  const [alongBusy, setAlongBusy] = useState(false);
 
   useEffect(() => {
     if (!origin) return;
     let live = true;
     setBusy(true);
     setErr("");
-    api<Route>("/geo/route/", { params: { from: `${origin.at.lat},${origin.at.lng}`, to: `${target.location.lat},${target.location.lng}`, mode } })
+    setAlong(null);
+    api<Route>("/geo/route/", { params: { from: `${origin.at.lat},${origin.at.lng}`, to: `${target.location.lat},${target.location.lng}`, mode, ...(via ? { via } : {}) } })
       .then((r) => { if (live) { setRoute(r); setPick(0); onRoute(r); } })
       .catch((e) => { if (live) { setRoute(null); onRoute(null); setErr(e.message); } })
       .finally(() => { if (live) setBusy(false); });
     return () => { live = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [origin, mode, target]);
+  }, [origin, mode, target, via]);
+  const findAlong = async (km: number) => {
+    if (!chosen) return;
+    setAlongBusy(true);
+    try {
+      const r = await api<{ within_km: number; results: any[] }>("/geo/along-route/", { body: { coordinates: chosen.geometry.coordinates, within_km: km } });
+      setAlong({ km: r.within_km, results: r.results });
+    } catch (e: any) { toast(e.message, "danger"); }
+    finally { setAlongBusy(false); }
+  };
   useEffect(() => () => onRoute(null), []); // eslint-disable-line react-hooks/exhaustive-deps
   // The best route and its alternatives; the chosen one is drawn on top, the others faded.
   const options = route ? [route, ...(route.alternatives || [])] : [];
@@ -356,6 +375,31 @@ function RoutePanel({ target, me, setMe, onClose, onRoute, onFix, start, onShare
           </div>
         )}
       </div>
+      {stops.map((st, i) => (
+        <div className="route-from" key={i}>
+          <i className="bi bi-dot text-primary fs-4" aria-hidden="true" />
+          <span className="route-from-value static text-truncate flex-grow-1">Stop {i + 1}: {st.label}</span>
+          <button type="button" className="btn btn-ghost btn-sm" aria-label={`Remove stop ${st.label}`} onClick={() => setStops(stops.filter((_, j) => j !== i))}><i className="bi bi-x-lg" /></button>
+        </div>
+      ))}
+      {addingStop ? (
+        <div className="route-from">
+          <i className="bi bi-plus-circle text-primary" />
+          <div className="flex-grow-1 position-relative">
+            <input className="form-control form-control-sm" autoFocus value={stopQ} onChange={(e) => setStopQ(e.target.value)} placeholder="Add a stop on the way" aria-label="Stop" />
+            <div className="route-suggest">
+              {stopResults.map((r, i) => (
+                <button type="button" key={i} onClick={() => { setStops([...stops, { label: r.name, at: { lat: r.lat, lng: r.lng } }]); setStopQ(""); setAddingStop(false); }}>
+                  <i className="bi bi-geo-alt" /> <span><b>{r.name}</b>{r.label && <small className="d-block text-muted">{r.label}</small>}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => { setAddingStop(false); setStopQ(""); }}>Cancel</button>
+        </div>
+      ) : stops.length < 3 && origin && (
+        <button type="button" className="btn btn-link btn-sm ps-0" onClick={() => setAddingStop(true)}><i className="bi bi-plus-circle me-1" />Add stop</button>
+      )}
       <div className="route-from"><i className="bi bi-geo-alt-fill text-danger" /><span className="route-from-value static text-truncate">{target.name}</span></div>
 
       <div className="route-modes" role="tablist">
@@ -418,6 +462,30 @@ function RoutePanel({ target, me, setMe, onClose, onRoute, onFix, start, onShare
                   toast("Route saved. Find it under Saved → Routes.");
                 } catch (e: any) { toast(e.message, "danger"); }
               }}><i className="bi bi-bookmark-star me-1" />Save route</button>
+            )}
+          </div>
+          <div className="along-route mb-3">
+            {!along ? (
+              <button type="button" className="btn btn-outline-primary btn-sm w-100" onClick={() => findAlong(1)} disabled={alongBusy}>
+                {alongBusy ? <span className="spinner-border spinner-border-sm me-1" /> : <i className="bi bi-search me-1" />}Companies hiring along this route
+              </button>
+            ) : (
+              <>
+                <div className="d-flex align-items-center gap-2 mb-1">
+                  <span className="small fw-semibold flex-grow-1">Along the route (within</span>
+                  <select className="form-select form-select-sm w-auto" value={along.km} onChange={(e) => findAlong(Number(e.target.value))} aria-label="Distance from the route">
+                    {[0.5, 1, 2, 5].map((k) => <option key={k} value={k}>{k} km</option>)}
+                  </select>
+                  <span className="small fw-semibold">)</span>
+                </div>
+                {along.results.length ? along.results.map((c) => (
+                  <div key={c.id} className="d-flex align-items-center gap-2 py-1 border-bottom small">
+                    <Link className="flex-grow-1 min-w-0 text-truncate" to={`/map?company=${c.slug}`}><b>{c.name}</b> <span className="text-muted">· {c.office} · {fmtKm(c.off_route_km)} off route</span></Link>
+                    {c.open_count > 0 && <span className="chip chip-green">{c.open_count} open</span>}
+                    {stops.length < 3 && <button type="button" className="btn btn-ghost btn-sm" title="Add as a stop" aria-label={`Add ${c.name} as a stop`} onClick={() => setStops([...stops, { label: c.name, at: c.location }])}><i className="bi bi-plus-circle" /></button>}
+                  </div>
+                )) : <div className="small text-muted">No verified companies within {along.km} km of this route.</div>}
+              </>
             )}
           </div>
           <ol className="route-steps">

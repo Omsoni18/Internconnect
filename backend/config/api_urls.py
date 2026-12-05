@@ -5,7 +5,7 @@ from accounts import api as accounts
 from adminpanel import api as admin_api
 from applications import api as applications
 from companies import api as companies
-from companies import contributions
+from companies import along_route, contributions
 from companies import reviews as company_reviews
 from core import geo, places
 from internships import api as internships
@@ -114,6 +114,7 @@ urlpatterns = [
     path("geo/route/", geo.route),
     path("geo/reverse/", geo.reverse),
     path("geo/boundary/", geo.boundary),
+    path("geo/along-route/", along_route.along_route),
     path("geo/places/", places.search),
     path("geo/places/<int:pk>/", places.detail),
     path("geo/states/", places.state_list),

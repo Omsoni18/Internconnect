@@ -168,3 +168,62 @@ class RouteComparisonTests(BaseTestCase):
         with fake({"code": "Ok", "routes": [_osrm_route(5000, 600, [("MG Road", 5000)])]}):
             d = self.client.get(self.url("/geo/route/?from=12.97,77.59&to=12.93,77.62&mode=foot")).json()
         self.assertEqual((d["labels"], d["alternatives"]), ([], []))
+
+
+class StopsAndAlongRouteTests(BaseTestCase):
+    def setUp(self):
+        super().setUp()
+        from django.core.cache import cache
+        cache.clear()
+
+    def test_route_with_stops(self):
+        data = {"code": "Ok", "routes": [{"distance": 9000, "duration": 1200,
+                "geometry": {"type": "LineString", "coordinates": [[77.59, 12.97], [77.62, 12.93]]},
+                "legs": [
+                    {"distance": 4000, "duration": 500, "steps": [
+                        {"name": "MG Road", "distance": 4000, "duration": 500, "maneuver": {"type": "depart", "bearing_after": 90, "location": [77.59, 12.97]}},
+                        {"name": "", "distance": 0, "duration": 0, "maneuver": {"type": "arrive", "location": [77.60, 12.95]}}]},
+                    {"distance": 5000, "duration": 700, "steps": [
+                        {"name": "Hosur Road", "distance": 5000, "duration": 700, "maneuver": {"type": "depart", "location": [77.60, 12.95]}},
+                        {"name": "", "distance": 0, "duration": 0, "maneuver": {"type": "arrive", "location": [77.62, 12.93]}}]}]}]}
+        with fake(data) as m:
+            r = self.client.get(self.url("/geo/route/?from=12.97,77.59&to=12.93,77.62&via=12.95,77.60&mode=car"))
+        d = r.json()
+        url = m.call_args[0][0].full_url
+        self.assertIn("77.59,12.97;77.6,12.95;77.62,12.93", url)
+        self.assertIn("alternatives=false", url)  # OSRM gives no alternatives with stops; none are invented
+        self.assertEqual(d["stops"], 1)
+        self.assertEqual([leg["distance_m"] for leg in d["legs"]], [4000, 5000])
+        self.assertEqual([s["instruction"] for s in d["steps"]],
+                         ["Head east on MG Road", "Arrive at stop 1", "Arrive at your destination"])
+        too_many = ";".join(["12.95,77.60"] * 4)
+        self.assertEqual(self.client.get(self.url(f"/geo/route/?from=12.97,77.59&to=12.93,77.62&via={too_many}")).status_code, 400)
+
+    def test_companies_along_route(self):
+        from companies.models import CompanyBranch
+        near = self.make_company(email="hr@near.in", name="Near Labs")
+        cp = near.company_profile
+        cp.latitude, cp.longitude = "22.300500", "73.150000"   # ~55 m north of the route
+        cp.save()
+        self.make_internship(near)
+        far = self.make_company(email="hr@far.in", name="Far Labs")
+        fp = far.company_profile
+        fp.latitude, fp.longitude = "22.400000", "73.150000"   # ~11 km away
+        fp.save()
+        from core.models import City
+        city = City.objects.order_by("pk").first()
+        CompanyBranch.objects.create(company=fp, name="Highway office", address="NH48", city=city, latitude="22.299000", longitude="73.190000")
+        hidden = self.make_company(email="hr@hidden.in", name="Hidden Labs", verified=False)
+        hidden.company_profile.latitude, hidden.company_profile.longitude = "22.300000", "73.120000"
+        hidden.company_profile.save()
+        line = [[73.10, 22.30], [73.20, 22.30]]
+        r = self.client.post(self.url("/geo/along-route/"), {"coordinates": line, "within_km": 1}, format="json")
+        self.assertEqual(r.status_code, 200, r.content)
+        rows = r.json()["results"]
+        self.assertEqual([x["name"] for x in rows], ["Near Labs", "Far Labs"])  # in route order; unverified excluded
+        self.assertEqual((rows[0]["office"], rows[0]["open_count"]), ("Head office", 1))
+        self.assertEqual(rows[1]["office"], "Highway office")
+        self.assertLess(rows[0]["off_route_km"], 0.1)
+        self.assertLess(rows[0]["along"], rows[1]["along"])
+        self.assertEqual(self.client.post(self.url("/geo/along-route/"), {"coordinates": line, "within_km": 50}, format="json").status_code, 400)
+        self.assertEqual(self.client.post(self.url("/geo/along-route/"), {"coordinates": [[0, 51], [1, 51]]}, format="json").status_code, 400)

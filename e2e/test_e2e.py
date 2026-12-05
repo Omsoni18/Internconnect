@@ -578,6 +578,13 @@ def main():
             expect(cards.get_by_role("radio").nth(1)).to_have_attribute("aria-checked", "true")
             cards.get_by_role("radio").nth(0).click()
             assert "dir=1" in n.url and "mode=car" in n.url and "from=" in n.url  # shareable link
+            # Companies along the route: a real PostGIS query on the drawn line. This company only has an
+            # approximate (city-centre) location, so it is correctly not counted as "on the route"; the
+            # matching case is covered by tests/test_geo_api.py.
+            n.get_by_role("button", name="Companies hiring along this route").click()
+            along = n.locator(".along-route")
+            expect(along.get_by_role("combobox", name="Distance from the route")).to_be_visible()
+            expect(along.get_by_text("No verified companies within 1 km of this route.")).to_be_visible()
             shot(n, "13-route-comparison")
 
             n.get_by_role("button", name="Start navigation").click()
