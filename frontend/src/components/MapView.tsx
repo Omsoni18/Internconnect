@@ -4,7 +4,7 @@ import "maplibre-gl/dist/maplibre-gl.css";
 import { useEffect, useRef, useState } from "react";
 import { mediaUrl } from "../lib/api";
 import { initials } from "../lib/format";
-import { INDIA_CENTER, styleFor, type LatLng, type MapCompany, type MapLocation, type MapPlace, type MapStyleKey, type Route, type Selection } from "../lib/maps";
+import { INDIA_CENTER, streetViewUrls, styleFor, type LatLng, type MapCompany, type MapLocation, type MapPlace, type MapStyleKey, type Route, type Selection } from "../lib/maps";
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]!);
 const isMobile = () => window.innerWidth < 992;
@@ -16,6 +16,7 @@ function createMap(el: HTMLElement, opts: { style?: MapStyleKey; center?: LatLng
     style: styleFor(opts.style || "streets") as any,
     center: [c.lng, c.lat],
     zoom: opts.zoom ?? 4.2,
+    maxZoom: 20,  // street-map detail stays sharp (vector); satellite photos go to zoom 19
     maxPitch: 70,
     attributionControl: { compact: true },
     cooperativeGestures: opts.cooperative,
@@ -24,6 +25,30 @@ function createMap(el: HTMLElement, opts: { style?: MapStyleKey; center?: LatLng
   map.addControl(new maplibregl.ScaleControl({ unit: "metric" }), "bottom-left");
   if (opts.fullscreen) map.addControl(new maplibregl.FullscreenControl(), "bottom-right");
   return map;
+}
+
+/** Make main roads visible when zoomed out (national and state highways from country level), on top of
+ * whichever vector map style is active. Uses the style's own OpenMapTiles roads, so it costs no extra data. */
+function addMajorRoads(m: MLMap) {
+  if (!m.getSource("openmaptiles") || m.getLayer("ic-major-roads")) return;
+  const firstLabel = m.getStyle().layers?.find((l) => l.type === "symbol")?.id;
+  const dark = /dark/i.test(String((m.getStyle() as any).name || ""));
+  const roads = ["match", ["get", "class"], ["motorway", "trunk", "primary"], true, false] as any;
+  m.addLayer({
+    id: "ic-major-roads-casing", type: "line", source: "openmaptiles", "source-layer": "transportation", minzoom: 4, maxzoom: 11,
+    filter: roads, layout: { "line-join": "round", "line-cap": "round" },
+    paint: { "line-color": dark ? "#0b1220" : "#ffffff", "line-width": ["interpolate", ["linear"], ["zoom"], 4, 1.4, 8, 3, 11, 5],
+      "line-opacity": ["interpolate", ["linear"], ["zoom"], 9, 1, 11, 0] },
+  }, firstLabel);
+  m.addLayer({
+    id: "ic-major-roads", type: "line", source: "openmaptiles", "source-layer": "transportation", minzoom: 4, maxzoom: 11,
+    filter: roads, layout: { "line-join": "round", "line-cap": "round" },
+    paint: {
+      "line-color": ["match", ["get", "class"], "motorway", dark ? "#c98a3a" : "#f0a04b", "trunk", dark ? "#b58d48" : "#f6c26b", dark ? "#7d879c" : "#fbe3a0"],
+      "line-width": ["interpolate", ["linear"], ["zoom"], 4, 0.6, 8, 1.8, 11, 3.5],
+      "line-opacity": ["interpolate", ["linear"], ["zoom"], 9, 1, 11, 0],  // the map's own roads take over when zoomed in
+    },
+  }, firstLabel);
 }
 
 function pinEl(html: string, cls = "") {
@@ -54,7 +79,10 @@ function circlePolygon(c: LatLng, km: number, steps = 72) {
   return { type: "Feature", geometry: { type: "Polygon", coordinates: [coords] }, properties: {} };
 }
 
-export function ExploreMap({ companies, places, selection, onSelect, me, fitKey, route, styleKey, tilt, onViewport, circle, focus }: {
+/** A searched place: a pin, plus its outline when OpenStreetMap has one (city / town / village boundary). */
+export type SearchArea = { at: LatLng; label: string; outline: any | null; bbox: [number, number, number, number] | null; pin: boolean };
+
+export function ExploreMap({ companies, places, selection, onSelect, me, fitKey, route, styleKey, tilt, onViewport, circle, focus, area, streetView = false, onStreetViewDone }: {
   companies: MapCompany[];
   places: MapPlace[];
   selection: Selection;
@@ -70,6 +98,11 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
   circle?: { at: LatLng; km: number } | null;
   /** centre the map here (e.g. a chosen city) when there is no radius */
   focus?: LatLng | null;
+  /** searched place to mark with a pin and outline */
+  area?: SearchArea | null;
+  /** street-view mode: the next tap on the map offers street-level photos of that spot */
+  streetView?: boolean;
+  onStreetViewDone?: () => void;
 }) {
   const [status, setStatus] = useState<"loading" | "slow" | "ready" | "failed">("loading");
   const el = useRef<HTMLDivElement>(null);
@@ -79,9 +112,12 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
   const data = useRef<any>({ type: "FeatureCollection", features: [] });
   const routeData = useRef<any>({ type: "FeatureCollection", features: [] });
   const circleData = useRef<any>({ type: "FeatureCollection", features: [] });
+  const areaData = useRef<any>({ type: "FeatureCollection", features: [] });
+  const areaMarker = useRef<Marker | null>(null);
   const selKey = selection ? `${selection.kind}:${selection.id}` : "";
-  const live = useRef({ onSelect, onViewport, selKey });
-  live.current = { onSelect, onViewport, selKey };
+  const live = useRef({ onSelect, onViewport, selKey, streetView, onStreetViewDone });
+  live.current = { onSelect, onViewport, selKey, streetView, onStreetViewDone };
+  const svPopup = useRef<maplibregl.Popup | null>(null);
 
   const addLayers = (m: MLMap) => {
     if (!m.getSource("points")) {
@@ -91,6 +127,13 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
       });
       // Invisible layer so the clustered source loads; the visible pins are HTML markers.
       m.addLayer({ id: "points-hit", type: "circle", source: "points", paint: { "circle-radius": 1, "circle-opacity": 0 } });
+    }
+    if (!m.getSource("area")) {
+      // Outline of the searched city / town / village, under everything else we draw.
+      m.addSource("area", { type: "geojson", data: areaData.current });
+      m.addLayer({ id: "area-fill", type: "fill", source: "area", paint: { "fill-color": "#e5383b", "fill-opacity": 0.05 } });
+      m.addLayer({ id: "area-line", type: "line", source: "area", layout: { "line-join": "round" },
+        paint: { "line-color": "#e5383b", "line-width": ["interpolate", ["linear"], ["zoom"], 6, 1.5, 14, 3], "line-dasharray": [3, 2] } });
     }
     if (!m.getSource("radius")) {
       m.addSource("radius", { type: "geojson", data: circleData.current });
@@ -153,7 +196,21 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
       // Style or tile server unreachable before the first draw: say so instead of a blank area.
       if (!m.loaded() && /style|Failed to fetch|NetworkError/i.test(String(e?.error?.message || ""))) setStatus("failed");
     });
-    m.on("style.load", () => { addLayers(m); syncMarkers(); });
+    m.on("style.load", () => { addMajorRoads(m); addLayers(m); syncMarkers(); });
+    m.on("click", (e) => {
+      if (!live.current.streetView) return;
+      const at = { lat: e.lngLat.lat, lng: e.lngLat.lng };
+      const u = streetViewUrls(at);
+      svPopup.current?.remove();
+      svPopup.current = new maplibregl.Popup({ closeButton: true, maxWidth: "260px", className: "sv-popup" })
+        .setLngLat(e.lngLat)
+        .setHTML(`<div class="fw-semibold mb-2"><i class="bi bi-person-walking me-1"></i>Street view here</div>
+          <a class="btn btn-primary btn-sm w-100 mb-2" href="${u.google}" target="_blank" rel="noopener noreferrer">Open Google Street View</a>
+          <a class="btn btn-outline-primary btn-sm w-100" href="${u.mapillary}" target="_blank" rel="noopener noreferrer">Open Mapillary photos</a>
+          <div class="small text-muted mt-2">Opens in a new tab. Some streets have no photos yet.</div>`)
+        .addTo(m);
+      live.current.onStreetViewDone?.();
+    });
     m.on("data", (e: any) => { if (e.sourceId === "points" && e.isSourceLoaded) syncMarkers(); });
     m.on("moveend", () => {
       syncMarkers();
@@ -188,6 +245,24 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
       src.setData(data.current);
     }
   }, [companies, places]);
+
+  useEffect(() => {
+    const m = map.current;
+    if (!m) return;
+    areaData.current = { type: "FeatureCollection", features: area?.outline ? [{ type: "Feature", geometry: area.outline, properties: {} }] : [] };
+    (m.getSource("area") as GeoJSONSource | undefined)?.setData(areaData.current);
+    areaMarker.current?.remove();
+    areaMarker.current = null;
+    if (!area) return;
+    if (area.pin) {
+      const pin = pinEl(`<div class="map-search-pin" role="img" aria-label="${esc(area.label)}"><i class="bi bi-geo-alt-fill"></i></div>`, "is-search");
+      areaMarker.current = new maplibregl.Marker({ element: pin, anchor: "bottom" }).setLngLat([area.at.lng, area.at.lat]).addTo(m);
+    }
+    if (area.bbox && !circle) {
+      const [w, s_, e, n] = area.bbox;
+      m.fitBounds([[w, s_], [e, n]], { padding: isMobile() ? { top: 150, bottom: 110, left: 24, right: 24 } : 60, maxZoom: 15, duration: 700, bearing: 0 });
+    }
+  }, [area?.at.lat, area?.at.lng, area?.outline]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     circleData.current = { type: "FeatureCollection", features: circle ? [circlePolygon(circle.at, circle.km)] : [] };
@@ -256,6 +331,10 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
     if (firstStyle.current) { firstStyle.current = false; return; }
     map.current?.setStyle(styleFor(styleKey) as any, { diff: false });
   }, [styleKey]);
+
+  useEffect(() => {
+    el.current?.classList.toggle("street-view-mode", streetView);
+  }, [streetView]);
 
   useEffect(() => {
     map.current?.easeTo({ pitch: tilt ? 60 : 0, bearing: tilt ? -17 : 0, duration: 800 });

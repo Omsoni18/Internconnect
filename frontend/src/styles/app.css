@@ -560,3 +560,10 @@ img, video, iframe { max-width: 100%; }
 .turnstile { max-width: 100%; }
 .turnstile-widget { min-height: 65px; max-width: 100%; overflow: hidden; }
 .turnstile-status { margin-top: .35rem; min-height: 1.25rem; }
+/* Searched place: a large red pin, like a dropped map pin. */
+.map-marker.is-search { z-index: 5; pointer-events: none; }
+.map-search-pin { color: #e5383b; font-size: 40px; line-height: 1; filter: drop-shadow(0 2px 2px rgba(0,0,0,.35)); transform: translateY(4px); }
+.map-search-pin i::before { -webkit-text-stroke: 1.5px #fff; }
+/* Street-view mode: crosshair cursor until the user taps a spot. */
+.street-view-mode .maplibregl-canvas { cursor: crosshair; }
+.sv-popup .maplibregl-popup-content { padding: 12px 14px; border-radius: 10px; }

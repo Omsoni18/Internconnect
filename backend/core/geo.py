@@ -246,3 +246,52 @@ def reverse(request):
                 "state": p.get("state") or "", "postcode": p.get("postcode") or "", "lat": lat, "lng": lng}
 
     return Response({"result": _cached(url, 60 * 60 * 24, run)})
+
+
+# ------------------------------------------------------------------ area outline
+
+# Nominatim "zoom" = the address level of the area containing a point (OpenStreetMap admin levels).
+BOUNDARY_ZOOM = {"state": 5, "district": 8, "city": 10, "town": 12, "village": 14, "locality": 14}
+
+
+def _nominatim(url):
+    """Nominatim's usage policy allows at most 1 request/second from the whole app: wait for a slot."""
+    import time
+    for _ in range(20):
+        if cache.add("geo:nominatim-slot", 1, timeout=1):
+            break
+        time.sleep(0.1)
+    return _fetch(url)
+
+
+@api_view(["GET"])
+@permission_classes([AllowAny])
+@throttle_classes([GeoThrottle])
+def boundary(request):
+    """Outline (GeoJSON polygon) of the city, town, village, district or state at a point.
+
+    ``at=lat,lng`` plus ``kind`` (city, town, village, locality, district, state). Answers
+    ``{"result": null}`` when OpenStreetMap only has a point for that place (common for villages).
+    """
+    lat, lng = _coord(request.query_params.get("at"), "at")
+    kind = (request.query_params.get("kind") or "city").lower()
+    if kind not in BOUNDARY_ZOOM:
+        raise ValidationError({"kind": f"Use one of: {', '.join(BOUNDARY_ZOOM)}."})
+    params = {"lat": lat, "lon": lng, "zoom": BOUNDARY_ZOOM[kind], "format": "jsonv2", "polygon_geojson": 1,
+              "polygon_threshold": 0.0008, "accept-language": "en"}
+    url = f"{settings.BOUNDARY_URL.rstrip('/')}/reverse?{urllib.parse.urlencode(params)}"
+
+    def run():
+        data = _nominatim(url)
+        geom = data.get("geojson") or {}
+        if geom.get("type") not in ("Polygon", "MultiPolygon"):
+            return None
+        try:
+            s, n, w, e = (float(x) for x in data["boundingbox"])
+        except (KeyError, TypeError, ValueError):
+            return None
+        return {"name": data.get("name") or data.get("display_name", "").split(",")[0],
+                "label": data.get("display_name", ""), "type": data.get("addresstype") or data.get("type") or "",
+                "bbox": [w, s, e, n], "geometry": geom}
+
+    return Response({"result": _cached(url, 60 * 60 * 24 * 30, run)})
