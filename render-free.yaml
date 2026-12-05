@@ -27,7 +27,7 @@ services:
       - fromGroup: internconnect-shared
       - key: ALLOWED_HOSTS
         value: ".onrender.com"
-      - key: FRONTEND_URL            # e.g. https://internconnect.vercel.app
+      - key: FRONTEND_URL            # e.g. https://internconnect-go.vercel.app
         sync: false
       - key: ADMIN_EMAIL             # first admin, created on start (free plan has no Shell)
         sync: false
@@ -55,7 +55,7 @@ services:
         sync: false
       - key: GOOGLE_OAUTH_CLIENT_ID
         sync: false
-      - key: TURNSTILE_SITE_KEY        # optional: Cloudflare Turnstile bot checks
+      - key: TURNSTILE_SITE_KEY        # optional: Cloudflare Turnstile bot checks (set both keys or neither)
         sync: false
       - key: TURNSTILE_SECRET_KEY
         sync: false
@@ -67,8 +67,8 @@ services:
         sync: false
       - key: TWILIO_MESSAGING_SERVICE_SID
         sync: false
-      - key: USE_S3
-        value: "True"
+      - key: USE_S3                  # set True only after /api/v1/status/data/ shows the bucket check OK
+        value: "False"
       - key: AWS_STORAGE_BUCKET_NAME
         sync: false
       - key: AWS_ACCESS_KEY_ID

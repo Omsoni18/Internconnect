@@ -179,7 +179,7 @@ class TurnstileTests(BaseTestCase):
     def test_login_challenge_only_after_failures(self):
         from django.test import override_settings
         self.make_student(email="s@x.in")
-        with override_settings(TURNSTILE_SECRET_KEY="s", AXES_ENABLED=True, AXES_FAILURE_LIMIT=5):
+        with override_settings(TURNSTILE_SECRET_KEY="s", TURNSTILE_SITE_KEY="site", AXES_ENABLED=True, AXES_FAILURE_LIMIT=5):
             for _ in range(2):
                 self.assertEqual(self.client.post(self.url("/auth/login/"), {"email": "s@x.in", "password": "wrong"}).status_code, 401)
             r = self.client.post(self.url("/auth/login/"), {"email": "s@x.in", "password": self.password})

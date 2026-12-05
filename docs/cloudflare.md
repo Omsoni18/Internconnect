@@ -1,6 +1,6 @@
 # Cloudflare setup (DNS, SSL, WAF, Turnstile, R2, caching, monitoring)
 
-**Current status (December 2026):** the site runs at `internconnect-go.vercel.app` (frontend, Vercel) and `internconnect-lw8j.onrender.com` (API, Render). A `.vercel.app` address belongs to Vercel, so Cloudflare **can't** manage its DNS, SSL, firewall or cache. Vercel already provides HTTPS, a global CDN and DDoS protection for it. Everything below is ready to apply as soon as you **own a domain** (for example `internconnect.in`). Until then, only Turnstile and R2 work.
+**Current status (December 2026):** the site runs at `internconnect-go.vercel.app` (frontend, Vercel) and `internconnect-lw8j.onrender.com` (API, Render). A `.vercel.app` address belongs to Vercel, so Cloudflare **can't** manage its DNS, SSL, firewall or cache. Vercel already provides HTTPS, a global CDN and DDoS protection for it. Sections 1–3 and 6 (DNS, SSL, WAF, caching) apply only once you **own a domain** (for example `internconnect.in`); nothing in this repository claims they are active today. **Turnstile (section 4) and R2 (section 5) work now, on the current addresses.**
 
 Beginner note: Cloudflare sits between visitors and your servers only for hostnames whose DNS it controls **and** that are set to "Proxied" (orange cloud). "DNS only" (grey cloud) records just point the name at the server; Cloudflare's firewall and cache don't see that traffic.
 
@@ -93,33 +93,103 @@ Steps:
 
 The API also enforces its own limits (DRF throttles: `THROTTLE_AUTH`, `THROTTLE_GEO`, and others), django-axes lockout after 5 failed logins, upload size and type validation, image re-encoding with EXIF stripped, and private storage for resumes and verification documents. Cloudflare is an extra layer, so legitimate traffic stays well below these numbers.
 
-## 4. Turnstile (bot checks)
+## 4. Turnstile (bot checks), works on the `.vercel.app` address
 
-1. Cloudflare → **Turnstile** → Add widget → name "InternConnect" → hostnames: `internconnect.in`, `www.internconnect.in`, your `*.vercel.app` URL → Widget mode **Managed**.
-2. Copy the **Site key** and **Secret key** into Render as `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY`. Both go on the API: the frontend reads the site key from `/api/v1/auth/config/`, so nothing is added to Vercel and the secret never reaches the browser.
-3. Redeploy. The check then appears on student and company sign-up, password reset, phone OTP requests and review submission, and on sign-in after 2 failed attempts (`TURNSTILE_LOGIN_AFTER_FAILURES`). Tokens are verified server-side against `challenges.cloudflare.com/turnstile/v0/siteverify`.
-4. The CSP in `vercel.json` already allows `https://challenges.cloudflare.com` for scripts and frames.
+Turnstile does not need a custom domain.
 
-## 5. R2 file storage
-
-Use R2 for resumes, profile photos, company logos, gallery and cover images, and verification documents. R2 is free up to 10 GB but **requires a payment card** on the Cloudflare account.
-
-1. Cloudflare → **R2** → Create bucket `internconnect-media` (location: Asia-Pacific). Leave **public access off**.
-2. R2 → **Manage API tokens** → Create token with **Object Read & Write** on that bucket only. Note the Access Key ID, Secret and the S3 endpoint `https://<account-id>.r2.cloudflarestorage.com`.
-3. Render env:
+1. Cloudflare dashboard → **Turnstile** → **Add widget**.
+   - Widget name: `InternConnect`
+   - Hostnames: `internconnect-go.vercel.app` (add your own domain here later, if you buy one)
+   - Widget mode: **Managed**. Pre-clearance: **No**.
+   - Create, then copy the **Site Key** and the **Secret Key**.
+2. Render → your API service → **Environment** → add **both**:
    ```
-   USE_S3=True
+   TURNSTILE_SITE_KEY=<site key>
+   TURNSTILE_SECRET_KEY=<secret key>
+   ```
+   Save; Render redeploys. Nothing is added to Vercel: the frontend reads the site key from
+   `/api/v1/auth/config/`, and the secret never leaves the server.
+3. Check: `https://internconnect-lw8j.onrender.com/api/v1/status/data/` shows `"turnstile": true`, and the
+   sign-up page shows the check.
+
+Where it is used: student and company sign-up, password reset, phone OTP requests, company reviews, and
+sign-in after `TURNSTILE_LOGIN_AFTER_FAILURES` (default 2) failed attempts. Google sign-in is not
+challenged (Google verifies the person).
+
+What the server checks (`backend/core/turnstile.py`), for every protected request:
+- the token is present and at most 2048 characters;
+- Cloudflare Siteverify accepts it (6 s timeout; if Cloudflare can't be reached the request is refused, never waved through);
+- it was issued for the same form (`action`: signup, login, password_reset, otp, review);
+- it was issued on one of our hostnames (the `FRONTEND_ORIGINS` hosts, plus `TURNSTILE_ALLOWED_HOSTNAMES`);
+- it hasn't been used before (Cloudflare's `timeout-or-duplicate`, plus a 10-minute local record of used tokens).
+
+Safety switches: setting only one of the two keys stops the deploy (`manage.py check --deploy`, error
+`internconnect.E001`/`E002`), because a widget without verification, or verification without a widget,
+would be broken. With neither key the check is off, and that is reported as warning `internconnect.W001`
+in the deploy log and as `"turnstile": false` on the status page. It is never silently off.
+
+The CSP in `frontend/vercel.json` already allows `https://challenges.cloudflare.com` for scripts and frames.
+
+Testing on a Vercel preview URL: add that hostname to the widget in Cloudflare and to
+`TURNSTILE_ALLOWED_HOSTNAMES` on Render. For automated tests Cloudflare publishes test keys that always pass
+or always fail; never put them on the production service.
+
+## 5. R2 file storage (private bucket), works without a custom domain
+
+Why: Render's free plan has no permanent disk. Today every resume, photo, logo and verification document
+uploaded to the live site is **deleted on the next deploy**. R2 keeps them.
+
+Stored there: student photos and resumes, company logos, cover and gallery images, verification documents.
+
+Cost: R2 is free up to 10 GB of storage, 1 million writes and 10 million reads a month, but Cloudflare
+asks for a **payment card** to turn R2 on. Check the current limits on Cloudflare's R2 pricing page.
+
+1. Cloudflare → **R2 Object Storage** → (add a payment method if asked) → **Create bucket**.
+   - Name: `internconnect-media`
+   - Location: Automatic (or Asia-Pacific)
+   - Do **not** turn on Public access or an r2.dev URL. The bucket must stay private.
+2. R2 → **Manage API tokens** (Account details → API tokens) → **Create API token**.
+   - Permissions: **Object Read & Write**
+   - Specify bucket: **internconnect-media only**
+   - TTL: Forever (or a date you'll remember to rotate)
+   - Create, then copy the **Access Key ID** and **Secret Access Key** (shown once), and the S3 endpoint
+     `https://<ACCOUNT_ID>.r2.cloudflarestorage.com` (also on the R2 overview page).
+3. Render → API service → **Environment**. Add these, but leave `USE_S3` **False** for now:
+   ```
+   USE_S3=False
    AWS_STORAGE_BUCKET_NAME=internconnect-media
-   AWS_ACCESS_KEY_ID=...
-   AWS_SECRET_ACCESS_KEY=...
-   AWS_S3_ENDPOINT_URL=https://<account-id>.r2.cloudflarestorage.com
+   AWS_ACCESS_KEY_ID=<Access Key ID>
+   AWS_SECRET_ACCESS_KEY=<Secret Access Key>
+   AWS_S3_ENDPOINT_URL=https://<ACCOUNT_ID>.r2.cloudflarestorage.com
    AWS_S3_REGION_NAME=auto
    ```
-4. How access works:
-   - Public images (logos, gallery) are under `public/` and served by **time-limited signed URLs** (1 hour, `AWS_QUERYSTRING_EXPIRE`).
-   - Resumes and verification documents are under `private/` and never get a URL. The API streams them only to the owner, the company the student applied to, or an admin, after a permission check, with `Cache-Control: private, no-store`.
-   - Credentials exist only in Render. Nothing about R2 is in the frontend.
-5. Optional: to serve public images from `static.internconnect.in`, add a custom domain to the bucket and put the images behind it. The default signed-URL setup doesn't need this.
+   Save. On boot the server runs `manage.py check_storage`: it writes a test file, reads it back, deletes
+   it, and confirms the file can't be read without a signature (i.e. the bucket is private).
+4. Open `https://internconnect-lw8j.onrender.com/api/v1/status/data/` and look at `"storage"`:
+   - `"check": {"note": "OK: bucket internconnect-media is reachable, private, ..."}`: go on to step 5.
+   - `"FAILED: ..."`: the note says why (wrong key, wrong endpoint, bucket public, missing permission). Fix it
+     in Render; the check runs again on the redeploy.
+5. Set `USE_S3=True` and save. After the redeploy, `"storage": {"backend": "s3"}` confirms uploads go to R2.
+   Upload a photo and a resume, redeploy, and check they're still there.
+
+How access works:
+- Photos, logos, cover and gallery images are stored under `public/` in the private bucket and shown through
+  **signed URLs** that expire after 1 hour (`AWS_QUERYSTRING_EXPIRE`). The CSP already allows `https:` images.
+- Resumes and verification documents are stored under `private/` and never get a URL. The API streams them
+  after a permission check (the student, a company they applied to, or a platform admin; verification
+  documents: admins only), with `Cache-Control: private, no-store`.
+- File names are random (the original name is kept only in the database for downloads). Size, real file type
+  (libmagic) and image content are checked before saving; photos are re-encoded with EXIF removed.
+- Credentials live only in Render. Nothing about R2 is in the frontend or the repository.
+- If `USE_S3=True` but a credential is missing, the server refuses to start with a message naming the missing
+  variable, rather than silently saving to the disk that gets wiped.
+
+Deployment risks:
+- Files uploaded before R2 is on are on Render's disk, and the redeploy that switches `USE_S3` on erases
+  them. Their database records stay, so those downloads return "not found"; ask the affected users to upload
+  again. Switch R2 on early, while there are few users.
+- Don't change `AWS_STORAGE_BUCKET_NAME` or delete the bucket later: stored file paths point into it.
+- Rotating the R2 token: create a new token, update both keys in Render, then delete the old token.
 
 ## 6. Caching and performance
 
@@ -195,11 +265,11 @@ Already enforced by the API: content-type sniffing with libmagic (the extension 
 | Render | `SECRET_KEY`, `JWT_SIGNING_KEY` | long random strings, never shared |
 | Render | `DATABASE_URL`, `DB_SSL_REQUIRE=True` | Neon connection string (pooling off) |
 | Render | `DEBUG=False`, `ALLOWED_HOSTS=.onrender.com` (+ `api.<domain>`) | |
-| Render | `FRONTEND_URL`, `FRONTEND_ORIGINS` | every real frontend URL, comma separated |
+| Render | `FRONTEND_URL=https://internconnect-go.vercel.app`, `FRONTEND_ORIGINS=https://internconnect-go.vercel.app` | add a custom domain here too if you buy one (comma separated) |
 | Render | `NUM_PROXIES` | 2 behind Vercel; +1 if Cloudflare proxies the API |
 | Render | `BREVO_API_KEY` (`xkeysib-…`), `DEFAULT_FROM_EMAIL`, `EMAIL_VERIFICATION=mandatory` | sender must be verified in Brevo |
-| Render | `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY` | optional; the site key reaches the browser via `/api/v1/auth/config/` |
-| Render | `USE_S3=True`, `AWS_STORAGE_BUCKET_NAME`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_S3_ENDPOINT_URL`, `AWS_S3_REGION_NAME=auto` | R2 (or any S3-compatible storage) |
+| Render | `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY` (both or neither), optional `TURNSTILE_ALLOWED_HOSTNAMES`, `TURNSTILE_LOGIN_AFTER_FAILURES` | the site key reaches the browser via `/api/v1/auth/config/`; the secret never does |
+| Render | `AWS_STORAGE_BUCKET_NAME=internconnect-media`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_S3_ENDPOINT_URL`, `AWS_S3_REGION_NAME=auto`, then `USE_S3=True` once the status page shows the bucket check OK | R2; see section 5 |
 | Render | `GOOGLE_OAUTH_CLIENT_ID` | optional Google sign-in |
 | Render | `SMS_BACKEND` + Twilio/MSG91 keys | optional phone OTP |
 | Render | `IMPORT_OSM_CITIES=all`, `IMPORT_INDIA_PLACES` (default on) | background data imports |

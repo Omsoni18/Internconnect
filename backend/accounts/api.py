@@ -78,7 +78,7 @@ def auth_config(request):
         "google_client_id": settings.GOOGLE_OAUTH_CLIENT_ID or None,
         "phone_login": settings.PHONE_LOGIN_ENABLED,
         "email_verification": settings.EMAIL_VERIFICATION,
-        "turnstile_site_key": settings.TURNSTILE_SITE_KEY if settings.TURNSTILE_SECRET_KEY else None,
+        "turnstile_site_key": settings.TURNSTILE_SITE_KEY if turnstile.enabled() else None,
     }), 300)
 
 

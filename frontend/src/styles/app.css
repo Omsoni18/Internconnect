@@ -556,3 +556,7 @@ img, video, iframe { max-width: 100%; }
   /* Leave room so the floating "Map view" button never hides the last result. */
   .sheet-open .map-list-body { padding-bottom: 76px; }
 }
+/* Cloudflare Turnstile: full width on phones, never wider than the form. */
+.turnstile { max-width: 100%; }
+.turnstile-widget { min-height: 65px; max-width: 100%; overflow: hidden; }
+.turnstile-status { margin-top: .35rem; min-height: 1.25rem; }
