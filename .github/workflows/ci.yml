@@ -68,6 +68,7 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
+      - run: npm test   # unit tests (navigation maths)
       - run: npm run build
 
   e2e:

@@ -31,6 +31,11 @@ fi
   if [ -n "$IMPORT_OSM_CITIES" ]; then
     eval "python manage.py import_osm_places $OSM_ARGS --missing-only" 2>&1 | sed 's/^/[osm-import] /'
   fi
+  # Colleges, coworking, libraries, hostels and stations (written by the same monthly OSM job);
+  # a no-op when the file hasn't changed since the last import.
+  if [ -f data/osm/amenities.json.gz ]; then
+    python manage.py import_amenities --file data/osm/amenities.json.gz 2>&1 | sed 's/^/[amenities] /'
+  fi
 ) &
 echo "Background imports started (India places, then OpenStreetMap offices)"
 exec gunicorn config.wsgi:application \

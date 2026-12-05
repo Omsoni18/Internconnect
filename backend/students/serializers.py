@@ -96,7 +96,21 @@ class StudentProfileSerializer(serializers.ModelSerializer):
         fields = ["id", "full_name", "email", "phone", "photo", "headline", "bio", "date_of_birth", "gender", "city",
                   "city_name", "linkedin_url", "portfolio_url", "skills", "preferred_categories", "preferred_city",
                   "search_radius_km", "preferred_work_modes", "preferred_duration_months", "paid_preference",
-                  "expected_stipend", "available_from", "completion"]
+                  "expected_stipend", "available_from", "completion",
+                  "home_label", "home_lat", "home_lng", "college_label", "college_lat", "college_lng"]
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        for place in ("home", "college"):
+            lat = attrs.get(f"{place}_lat", getattr(self.instance, f"{place}_lat", None))
+            lng = attrs.get(f"{place}_lng", getattr(self.instance, f"{place}_lng", None))
+            if (lat is None) != (lng is None):
+                raise serializers.ValidationError({f"{place}_lat": "Pick the place on the map or from the list."})
+            if lat is not None and not (6.0 <= float(lat) <= 37.6 and 68.0 <= float(lng) <= 97.5):
+                raise serializers.ValidationError({f"{place}_lat": "Only places in India are supported."})
+            if lat is None and f"{place}_lat" in attrs:
+                attrs[f"{place}_label"] = ""  # cleared
+        return attrs
 
     def get_photo(self, obj):
         return media_url(obj.photo)

@@ -5,12 +5,14 @@ from accounts import api as accounts
 from adminpanel import api as admin_api
 from applications import api as applications
 from companies import api as companies
+from companies import along_route, contributions
 from companies import reviews as company_reviews
 from core import geo, places
 from internships import api as internships
 from interviews import api as interviews
 from notifications import api as notifications
 from students import api as students
+from students import saved_places
 
 router = DefaultRouter(trailing_slash=True)
 router.include_root_view = False
@@ -69,6 +71,8 @@ admin_patterns = [
     path("listings/<uuid:pk>/moderate/", admin_api.listing_moderate),
     path("applications/", admin_api.applications),
     path("reports/", admin_api.reports),
+    path("map-contributions/", contributions.admin_contributions),
+    path("map-contributions/<uuid:pk>/decide/", contributions.admin_contribution_decide),
     path("reports/<uuid:pk>/resolve/", admin_api.report_resolve),
     path("audit-logs/", admin_api.audit_logs),
 ]
@@ -84,6 +88,15 @@ urlpatterns = [
     path("student/profile/photo/", students.profile_photo),
     path("student/dashboard/", students.dashboard),
     path("student/saved/", students.saved),
+    path("student/favourites/", saved_places.favourites),
+    path("student/favourites/<slug:slug>/", saved_places.favourite_detail),
+    path("student/lists/", saved_places.lists),
+    path("student/lists/<uuid:pk>/", saved_places.list_detail),
+    path("student/lists/<uuid:pk>/items/", saved_places.list_items),
+    path("student/lists/<uuid:pk>/items/<int:item_id>/", saved_places.list_item_detail),
+    path("lists/shared/<str:token>/", saved_places.shared_list),
+    path("student/routes/", saved_places.routes),
+    path("student/routes/<int:pk>/", saved_places.route_detail),
     path("resumes/<uuid:pk>/download/", students.resume_download),
     path("company/profile/", companies.profile),
     path("company/profile/logo/", companies.logo),
@@ -101,10 +114,14 @@ urlpatterns = [
     path("geo/route/", geo.route),
     path("geo/reverse/", geo.reverse),
     path("geo/boundary/", geo.boundary),
+    path("geo/along-route/", along_route.along_route),
     path("geo/places/", places.search),
     path("geo/places/<int:pk>/", places.detail),
     path("geo/states/", places.state_list),
     path("geo/districts/", places.district_list),
+    path("geo/amenities/", places.amenities),
+    path("map/contributions/", contributions.contribute),
+    path("map/contributions/mine/", contributions.my_contributions),
     path("status/data/", places.data_status),
     path("places/<uuid:pk>/", companies.place_detail),
     path("places/<uuid:pk>/claim/", companies.place_claim),
@@ -114,6 +131,8 @@ urlpatterns = [
     path("reviews/<uuid:pk>/helpful/", company_reviews.review_helpful),
     path("reviews/<uuid:pk>/report/", company_reviews.review_report),
     path("reviews/<uuid:pk>/response/", company_reviews.review_response),
+    path("reviews/<uuid:pk>/photos/", contributions.review_photo_add),
+    path("reviews/<uuid:pk>/photos/<int:photo_id>/", contributions.review_photo_delete),
     path("companies/<slug:slug>/report/", companies.report_company),
     path("interviews/<uuid:pk>/calendar.ics", interviews.ics),
     path("", include(router.urls)),

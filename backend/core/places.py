@@ -137,3 +137,53 @@ def data_status(request):
     })
     resp["Cache-Control"] = "no-store"
     return resp
+
+
+# ------------------------------------------------------------------ nearby amenities
+
+@api_view(["GET"])
+@permission_classes([AllowAny])
+def amenities(request):
+    """Colleges, coworking spaces, libraries, hostels and stations from OpenStreetMap.
+
+    Either ``bbox=west,south,east,north`` (map viewport, at most ~1.5° across) or
+    ``near=lat,lng&radius_km=5..100`` (sorted nearest first, with distance_km). ``kinds`` filters
+    by type (comma-separated). At most 300 results.
+    """
+    from core.models import Amenity
+    from core.spatial import DistanceKm, DWithin, InEnvelope, field_point, parse_point, parse_radius, point
+
+    qs = Amenity.objects.all()
+    kinds = [k for k in (request.query_params.get("kinds") or "").split(",") if k]
+    if kinds:
+        bad = set(kinds) - set(Amenity.Kind.values)
+        if bad:
+            raise ValidationError({"kinds": f"Unknown: {', '.join(sorted(bad))}."})
+        qs = qs.filter(kind__in=kinds)
+    bbox, near = request.query_params.get("bbox"), request.query_params.get("near")
+    if near:
+        try:
+            lat, lng = parse_point(near)
+            km = parse_radius(request.query_params.get("radius_km"), default=10)
+        except ValueError as exc:
+            raise ValidationError({"near": str(exc) or "Use lat,lng inside India."})
+        here = point(lat, lng)
+        qs = qs.filter(DWithin(field_point(), here, km)).annotate(distance_km=DistanceKm(field_point(), here)).order_by("distance_km")
+    elif bbox:
+        try:
+            w, s, e, n = (float(x) for x in bbox.split(","))
+        except ValueError:
+            raise ValidationError({"bbox": "Use west,south,east,north."})
+        if not (w < e and s < n) or (e - w) > 1.5 or (n - s) > 1.5:
+            return Response({"results": [], "zoom_in": True})
+        qs = qs.filter(InEnvelope(field_point(), w, s, e, n))
+    else:
+        raise ValidationError({"detail": "Give bbox= or near=."})
+    rows = []
+    for a in qs[:300]:
+        row = {"id": a.pk, "kind": a.kind, "kind_label": a.get_kind_display(), "name": a.name, "address": a.address,
+               "website": a.website, "lat": float(a.latitude), "lng": float(a.longitude)}
+        if near:
+            row["distance_km"] = round(a.distance_km, 2)
+        rows.append(row)
+    return Response({"results": rows, "zoom_in": False})

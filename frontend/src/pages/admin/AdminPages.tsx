@@ -372,6 +372,59 @@ export function AdminAuditLogs() {
   );
 }
 
+// ------------------------------------------------------------------ map suggestions
+
+export function AdminContributions() {
+  useDocumentTitle("Map suggestions");
+  const toast = useToast();
+  const [query, update] = useQueryState();
+  const status = query.status || "pending";
+  const { data, reload } = useApi<{ results: any[] }>("/admin/map-contributions/", { status });
+  const [notes, setNotes] = useState<Record<string, string>>({});
+  const decide = async (id: string, decision: string) => {
+    try { await api(`/admin/map-contributions/${id}/decide/`, { body: { decision, notes: notes[id] || "" } }); toast(`Suggestion ${decision}d.`); reload(); }
+    catch (e: any) { toast(e.message, "danger"); }
+  };
+  const osm = (lat: number, lng: number) => `https://www.openstreetmap.org/?mlat=${lat}&mlon=${lng}#map=18/${lat}/${lng}`;
+  return (
+    <>
+      <h1 className="h3 mb-1">Map suggestions</h1>
+      <p className="text-muted small">Suggestions from users. Approving a location fix for an OpenStreetMap office moves its pin; for missing companies, new branches and wrong information, make the change yourself, then approve so the contributor is thanked.</p>
+      <PillTabs items={[{ value: "pending", label: "Pending" }, { value: "approved", label: "Approved" }, { value: "rejected", label: "Rejected" }, { value: "all", label: "All" }]} value={status} onChange={(v) => update({ status: v })} />
+      {!data ? <Loading /> : data.results.length ? data.results.map((c) => (
+        <div className="card mb-3" key={c.id}>
+          <div className="card-body">
+            <div className="d-flex justify-content-between flex-wrap gap-2">
+              <div>
+                <span className="badge text-bg-primary me-2">{c.kind_label}</span>
+                <span className="fw-semibold">{c.name || c.company_name || c.place_name}</span>
+                {(c.company_name || c.place_name) && c.name && <span className="small text-muted"> · {c.company_name || c.place_name}</span>}
+              </div>
+              <span className="small text-muted">{c.contributor} · {timeAgo(c.created_at)}</span>
+            </div>
+            {c.address && <div className="small mt-1">{c.address}</div>}
+            {c.website && <div className="small"><a href={c.website} target="_blank" rel="noopener noreferrer nofollow">{c.website}</a></div>}
+            {c.details && <div className="small mt-1 fst-italic">“{c.details}”</div>}
+            <div className="small mt-1 d-flex gap-3 flex-wrap">
+              {c.latitude && <a href={osm(Number(c.latitude), Number(c.longitude))} target="_blank" rel="noopener noreferrer">Suggested spot ({Number(c.latitude).toFixed(5)}, {Number(c.longitude).toFixed(5)})</a>}
+              {c.current && <a href={osm(c.current.lat, c.current.lng)} target="_blank" rel="noopener noreferrer">Current pin</a>}
+            </div>
+            {c.status === "pending" ? (
+              <div className="d-flex gap-2 mt-3 flex-wrap align-items-start">
+                <input className="form-control form-control-sm flex-grow-1" style={{ maxWidth: 420 }} placeholder="Notes (required to reject)" value={notes[c.id] || ""} onChange={(e) => setNotes({ ...notes, [c.id]: e.target.value })} aria-label="Reviewer notes" />
+                <button className="btn btn-success btn-sm" onClick={() => decide(c.id, "approve")}>Approve</button>
+                <button className="btn btn-outline-danger btn-sm" onClick={() => decide(c.id, "reject")}>Reject</button>
+              </div>
+            ) : (
+              <div className="small mt-3"><span className={`badge text-bg-${c.status === "approved" ? "success" : "danger"}`}>{c.status_label}</span> {c.reviewer_notes}</div>
+            )}
+          </div>
+        </div>
+      )) : <div className="card"><Empty icon="pin-map" title="No suggestions here" /></div>}
+    </>
+  );
+}
+
 // ------------------------------------------------------------------ map claims
 
 export function AdminClaims() {

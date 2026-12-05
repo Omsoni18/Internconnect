@@ -218,6 +218,7 @@ REST_FRAMEWORK = {
         "auth": env("THROTTLE_AUTH", default="20/min"),
         "otp": env("THROTTLE_OTP", default="6/min"),
         "geo": env("THROTTLE_GEO", default="30/min"),
+        "contribution": env("THROTTLE_CONTRIBUTION", default="10/hour"),
     },
     "NUM_PROXIES": env.int("NUM_PROXIES", default=None),
     "DEFAULT_RENDERER_CLASSES": ["rest_framework.renderers.JSONRenderer"],

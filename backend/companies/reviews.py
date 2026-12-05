@@ -21,6 +21,7 @@ from rest_framework.response import Response
 
 from applications.models import Application
 from core.audit import audit
+from core.media import media_url
 from core.pagination import StandardPagination
 from core.permissions import has_role
 from notifications.models import Notification
@@ -92,6 +93,7 @@ def _review(r, user=None, voted=frozenset()):
         "is_author": is_author,
         "can_edit": is_author and r.created_at >= timezone.now() - timedelta(days=EDIT_WINDOW_DAYS),
         "response": {"body": resp.body, "created_at": resp.created_at, "updated_at": resp.updated_at} if resp else None,
+        "photos": [{"id": p.pk, "url": media_url(p.image)} for p in r.photos.all()],
     }
 
 
@@ -130,7 +132,7 @@ def company_reviews(request, slug):
                link=f"/companies/{cp.slug}#reviews", kind=Notification.Kind.SYSTEM)
         return Response(_review(r, user), status=201)
 
-    qs = cp.reviews.filter(is_visible=True).select_related("student__user", "response")
+    qs = cp.reviews.filter(is_visible=True).select_related("student__user", "response").prefetch_related("photos")
     stars = request.query_params.get("stars")
     if stars in {"1", "2", "3", "4", "5"}:
         qs = qs.filter(rating=int(stars))

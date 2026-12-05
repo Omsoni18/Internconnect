@@ -31,6 +31,7 @@ INDIA_BBOX = (68.0, 6.0, 97.5, 37.6)  # west, south, east, north
 # routed-bike and routed-foot; a self-hosted OSRM needs one instance per profile (ROUTER_URL's
 # {mode} placeholder picks it). No traffic data: durations are typical free-flow estimates.
 MODES = {"car", "bike", "foot"}
+MAX_STOPS = 3
 
 
 class GeoThrottle(SimpleRateThrottle):
@@ -186,30 +187,66 @@ def route(request):
     mode = request.query_params.get("mode", "car")
     if mode not in MODES:
         raise ValidationError({"mode": "Use car, bike or foot."})
-    return _osrm(o, d, mode)
+    # Up to 3 stops on the way: via=lat,lng;lat,lng
+    via_raw = [v for v in (request.query_params.get("via") or "").split(";") if v.strip()]
+    if len(via_raw) > MAX_STOPS:
+        raise ValidationError({"via": f"Up to {MAX_STOPS} stops."})
+    via = [_coord(v, "via") for v in via_raw]
+    return _osrm(o, d, mode, via)
 
 
 def _route(r, mode, with_steps):
+    legs = r.get("legs", [])
     out = {"distance_m": round(r["distance"]), "duration_s": round(r["duration"]), "mode": mode,
            "geometry": r["geometry"], "summary": ""}
     names = [leg.get("summary", "") for leg in r.get("legs", []) if leg.get("summary")]
     out["summary"] = ", ".join(names)[:120]
     if with_steps:
         steps = []
-        for leg in r.get("legs", []):
+        for leg_no, leg in enumerate(legs):
             for s in leg.get("steps", []):
-                steps.append({"instruction": _instruction(s), "distance_m": round(s.get("distance", 0)),
+                m = s.get("maneuver", {})
+                loc = m.get("location") or [None, None]
+                last_leg = leg_no == len(legs) - 1
+                if (m.get("type") == "depart" and leg_no > 0):
+                    continue  # leaving a stop: the next real manoeuvre follows
+                text = _instruction(s) if (m.get("type") != "arrive" or last_leg) else f"Arrive at stop {leg_no + 1}"
+                steps.append({"instruction": text, "distance_m": round(s.get("distance", 0)),
                               "duration_s": round(s.get("duration", 0)),
-                              "type": s.get("maneuver", {}).get("type", ""),
-                              "modifier": s.get("maneuver", {}).get("modifier", "")})
+                              "type": m.get("type", ""), "modifier": m.get("modifier", ""),
+                              "name": s.get("name") or s.get("ref") or "",
+                              # where the manoeuvre happens [lng, lat]: used to say "in 300 m, turn left"
+                              "location": [round(loc[0], 6), round(loc[1], 6)] if loc[0] is not None else None})
         out["steps"] = steps
+        out["main_roads"] = _main_roads(steps)
     return out
 
 
-def _osrm(o, d, mode):
-    coords = f"{o[1]},{o[0]};{d[1]},{d[0]}"
+def _main_roads(steps, limit=3):
+    """Named roads covering the most distance on the route, longest first."""
+    total = {}
+    for s in steps:
+        if s["name"]:
+            total[s["name"]] = total.get(s["name"], 0) + s["distance_m"]
+    return [name for name, _ in sorted(total.items(), key=lambda kv: -kv[1])[:limit]]
+
+
+def _label_routes(routes):
+    """Mark the fastest and the shortest route, from the router's own numbers (never invented)."""
+    if len(routes) < 2:
+        return
+    fastest = min(range(len(routes)), key=lambda i: routes[i]["duration_s"])
+    shortest = min(range(len(routes)), key=lambda i: routes[i]["distance_m"])
+    for i, r in enumerate(routes):
+        r["labels"] = (["fastest"] if i == fastest else []) + (["shortest"] if i == shortest else [])
+
+
+def _osrm(o, d, mode, via=()):
+    points = [o, *via, d]
+    coords = ";".join(f"{p[1]},{p[0]}" for p in points)
+    # OSRM only computes alternatives between two points; with stops there is exactly one route.
     url = (settings.ROUTER_URL.format(mode=mode, coords=coords)
-           + "?overview=full&geometries=geojson&steps=true&alternatives=2")
+           + f"?overview=full&geometries=geojson&steps=true&alternatives={'false' if via else '2'}")
 
     def run():
         data = _fetch(url)
@@ -218,6 +255,14 @@ def _osrm(o, d, mode):
         best, *others = data["routes"][:3]
         result = _route(best, mode, with_steps=True)
         result["alternatives"] = [_route(r, mode, with_steps=True) for r in others]
+        result["labels"] = []
+        for r in result["alternatives"]:
+            r["labels"] = []
+        _label_routes([result, *result["alternatives"]])
+        result["provider"] = "OSRM (OpenStreetMap data); typical times, no live traffic"
+        result["stops"] = len(points) - 2
+        result["legs"] = [{"distance_m": round(leg.get("distance", 0)), "duration_s": round(leg.get("duration", 0))}
+                          for leg in best.get("legs", [])]
         return result
 
     result = _cached(url, 60 * 30, run)

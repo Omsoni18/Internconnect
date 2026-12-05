@@ -50,6 +50,13 @@ class StudentProfile(UUIDModel):
     )
     paid_preference = models.CharField(max_length=10, choices=PaidPreference.choices, default=PaidPreference.ANY)
     expected_stipend = models.PositiveIntegerField(null=True, blank=True, help_text="Monthly, in INR")
+    # Personal places for distances and directions on the map. Optional, visible only to the student.
+    home_label = models.CharField(max_length=120, blank=True)
+    home_lat = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
+    home_lng = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
+    college_label = models.CharField(max_length=120, blank=True)
+    college_lat = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
+    college_lng = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
     available_from = models.DateField(null=True, blank=True)
 
     class Meta:
@@ -193,3 +200,74 @@ class Resume(UUIDModel):
         Resume.objects.filter(student=self.student, is_default=True).exclude(pk=self.pk).update(is_default=False)
         self.is_default = True
         self.save(update_fields=["is_default", "updated_at"])
+
+
+# ------------------------------------------------------------------ saved places (map)
+
+class FavouriteCompany(TimeStampedModel):
+    student = models.ForeignKey(StudentProfile, on_delete=models.CASCADE, related_name="favourite_companies")
+    company = models.ForeignKey("companies.CompanyProfile", on_delete=models.CASCADE, related_name="favourited_by")
+    note = models.CharField(max_length=500, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        constraints = [models.UniqueConstraint(fields=["student", "company"], name="uniq_favourite_company")]
+
+
+class SavedList(UUIDModel, TimeStampedModel):
+    """A student's own collection of companies, opportunities and places, optionally shared by link."""
+
+    student = models.ForeignKey(StudentProfile, on_delete=models.CASCADE, related_name="saved_lists")
+    name = models.CharField(max_length=80)
+    description = models.CharField(max_length=300, blank=True)
+    # Set only while the list is shared; anyone with the link can view (read-only).
+    share_token = models.CharField(max_length=32, unique=True, null=True, blank=True)
+
+    class Meta:
+        ordering = ["-updated_at"]
+        constraints = [models.UniqueConstraint(fields=["student", "name"], name="uniq_list_name_per_student")]
+
+    def __str__(self):
+        return self.name
+
+
+class SavedListItem(TimeStampedModel):
+    class Kind(models.TextChoices):
+        COMPANY = "company", "Company"
+        OPPORTUNITY = "opportunity", "Internship or job"
+        PLACE = "place", "Place"
+
+    saved_list = models.ForeignKey(SavedList, on_delete=models.CASCADE, related_name="items")
+    kind = models.CharField(max_length=12, choices=Kind.choices)
+    company = models.ForeignKey("companies.CompanyProfile", on_delete=models.CASCADE, null=True, blank=True, related_name="+")
+    internship = models.ForeignKey("internships.Internship", on_delete=models.CASCADE, null=True, blank=True, related_name="+")
+    # A map place (OSM office, college, searched address): stored by name and position.
+    label = models.CharField(max_length=200, blank=True)
+    latitude = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
+    longitude = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
+    note = models.CharField(max_length=500, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        constraints = [
+            models.CheckConstraint(name="list_item_has_target", condition=(
+                models.Q(kind="company", company__isnull=False) | models.Q(kind="opportunity", internship__isnull=False)
+                | models.Q(kind="place", latitude__isnull=False, longitude__isnull=False))),
+        ]
+
+
+class SavedRoute(TimeStampedModel):
+    student = models.ForeignKey(StudentProfile, on_delete=models.CASCADE, related_name="saved_routes")
+    name = models.CharField(max_length=80)
+    from_label = models.CharField(max_length=200)
+    from_lat = models.DecimalField(max_digits=9, decimal_places=6)
+    from_lng = models.DecimalField(max_digits=9, decimal_places=6)
+    to_label = models.CharField(max_length=200)
+    to_lat = models.DecimalField(max_digits=9, decimal_places=6)
+    to_lng = models.DecimalField(max_digits=9, decimal_places=6)
+    mode = models.CharField(max_length=4, choices=[("car", "Drive"), ("bike", "Cycle"), ("foot", "Walk")], default="car")
+    # The map link that reopens it (company slug or place id), kept so the route opens on the right panel.
+    target = models.CharField(max_length=120, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { api } from "../lib/api";
+import { api, mediaUrl } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { fmtDate } from "../lib/format";
 import { useApi } from "../lib/hooks";
@@ -24,6 +24,7 @@ interface Review {
   is_author: boolean;
   can_edit: boolean;
   response: { body: string; created_at: string; updated_at: string } | null;
+  photos?: { id: number; url: string }[];
 }
 interface Summary {
   average: number | null;
@@ -147,6 +148,7 @@ function ReviewItem({ r, slug, isOwner, reload }: { r: Review; slug: string; isO
         <span className={`assoc assoc-${r.association}`}><i className={`bi bi-${ASSOC_ICON[r.association]}`} /> {r.association_label}</span>
       </div>
       <p className="small text-pre-line my-2">{r.body}</p>
+      <ReviewPhotos r={r} reload={reload} />
       {cats.length > 0 && (
         <div className="review-cats">{cats.map(([k, label]) => <span key={k}>{label} <b>{r.categories[k]}</b><i className="bi bi-star-fill" /></span>)}</div>
       )}
@@ -283,6 +285,44 @@ export default function CompanyReviews({ slug }: { slug: string }) {
             </div>
           )}
         </>
+      )}
+    </div>
+  );
+}
+
+
+/** Workplace photos on a review: shown to everyone, added/removed by the author (up to 4, metadata stripped). */
+function ReviewPhotos({ r, reload }: { r: Review; reload: () => void }) {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const photos = r.photos || [];
+  if (!photos.length && !r.is_author) return null;
+  const upload = async (file: File) => {
+    const body = new FormData();
+    body.append("image", file);
+    setBusy(true);
+    try { await api(`/reviews/${r.id}/photos/`, { body }); reload(); }
+    catch (e: any) { toast(e.message, "danger"); }
+    finally { setBusy(false); }
+  };
+  return (
+    <div className="review-photos mb-2">
+      {photos.map((p) => (
+        <span key={p.id} className="review-photo">
+          <a href={mediaUrl(p.url) || p.url} target="_blank" rel="noopener noreferrer"><img src={mediaUrl(p.url) || p.url} alt="Workplace photo from this review" loading="lazy" /></a>
+          {r.is_author && (
+            <button type="button" className="review-photo-remove" aria-label="Remove photo" onClick={async () => { await api(`/reviews/${r.id}/photos/${p.id}/`, { method: "DELETE" }); reload(); }}>
+              <i className="bi bi-x" />
+            </button>
+          )}
+        </span>
+      ))}
+      {r.is_author && photos.length < 4 && (
+        <label className="review-photo-add btn btn-outline-primary btn-sm">
+          {busy ? <span className="spinner-border spinner-border-sm" /> : <><i className="bi bi-camera me-1" />Add photo</>}
+          <input type="file" accept="image/jpeg,image/png,image/webp" hidden disabled={busy}
+            onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) upload(f); }} />
+        </label>
       )}
     </div>
   );

@@ -316,3 +316,52 @@ class PlaceClaim(UUIDModel):
         ordering = ["-created_at"]
         constraints = [models.UniqueConstraint(fields=["place", "company"], condition=models.Q(status="pending"),
                                                name="one_pending_claim_per_company_place")]
+
+
+class ReviewPhoto(models.Model):
+    """Workplace photo attached to a review by its author (re-encoded, EXIF stripped)."""
+
+    MAX_PER_REVIEW = 4
+
+    review = models.ForeignKey(Review, on_delete=models.CASCADE, related_name="photos")
+    image = models.ImageField(upload_to=RandomFilename("reviews/photos"), validators=[validate_image])
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["created_at"]
+
+
+class MapContribution(UUIDModel):
+    """A suggestion from any signed-in user to improve the map; applied only after an admin approves it."""
+
+    class Kind(models.TextChoices):
+        MISSING_COMPANY = "missing_company", "Missing company or office"
+        LOCATION = "location", "Wrong location"
+        BRANCH = "branch", "New branch / office"
+        INCORRECT = "incorrect", "Incorrect or outdated information"
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "Pending"
+        APPROVED = "approved", "Approved"
+        REJECTED = "rejected", "Rejected"
+
+    contributor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="map_contributions")
+    kind = models.CharField(max_length=16, choices=Kind.choices)
+    company = models.ForeignKey(CompanyProfile, on_delete=models.CASCADE, null=True, blank=True, related_name="contributions")
+    place = models.ForeignKey("CompanyPlace", on_delete=models.CASCADE, null=True, blank=True, related_name="contributions")
+    name = models.CharField(max_length=200, blank=True, help_text="Company or office name (missing company / branch)")
+    address = models.CharField(max_length=255, blank=True)
+    latitude = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
+    longitude = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
+    website = models.URLField(blank=True)
+    details = models.TextField(max_length=1000, blank=True)
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.PENDING, db_index=True)
+    reviewer_notes = models.CharField(max_length=1000, blank=True)
+    reviewed_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"{self.get_kind_display()}: {self.name or self.company or self.place}"

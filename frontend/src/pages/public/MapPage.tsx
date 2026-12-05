@@ -1,7 +1,12 @@
 import PlaceField from "../../components/PlaceField";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { ExploreMap, type SearchArea } from "../../components/MapView";
+import { AMENITY_STYLE, ExploreMap, type Amenity, type SearchArea } from "../../components/MapView";
+import { addRecent, clearRecent, loadRecent, type RecentSearch } from "../../lib/recent";
+import NavigationPanel, { type NavFix } from "../../components/NavigationPanel";
+import SaveMenu from "../../components/SaveMenu";
+import SuggestEdit from "../../components/SuggestEdit";
+import { addViewed } from "../../lib/recent";
 import { useToast } from "../../components/toast";
 import { ErrorState, LogoBox, Stars } from "../../components/ui";
 import { api, mediaUrl } from "../../lib/api";
@@ -61,9 +66,9 @@ function useGeoSearch(q: string, near: LatLng | null) {
   return results;
 }
 
-function MapControls({ styleKey, setStyleKey, tilt, setTilt, onReset, streetView, setStreetView }: {
+function MapControls({ styleKey, setStyleKey, tilt, setTilt, onReset, streetView, setStreetView, heatmap, setHeatmap }: {
   styleKey: MapStyleKey; setStyleKey: (s: MapStyleKey) => void; tilt: boolean; setTilt: (b: boolean) => void; onReset: () => void;
-  streetView: boolean; setStreetView: (b: boolean) => void;
+  streetView: boolean; setStreetView: (b: boolean) => void; heatmap: boolean; setHeatmap: (b: boolean) => void;
 }) {
   const opts: { key: MapStyleKey; label: string; icon: string }[] = [
     { key: "streets", label: "Standard", icon: "map" },
@@ -80,6 +85,10 @@ function MapControls({ styleKey, setStyleKey, tilt, setTilt, onReset, streetView
       ))}
       <button type="button" className={tilt ? "active" : ""} aria-pressed={tilt} onClick={() => setTilt(!tilt)} title="Tilt the map to see 3D buildings">
         <i className="bi bi-badge-3d" /><span>3D</span>
+      </button>
+      <button type="button" className={heatmap ? "active" : ""} aria-pressed={heatmap} onClick={() => setHeatmap(!heatmap)}
+        title="Heatmap of open internships and jobs">
+        <i className="bi bi-fire" /><span>Heatmap</span>
       </button>
       <button type="button" className={streetView ? "active" : ""} aria-pressed={streetView} onClick={() => setStreetView(!streetView)}
         title="Street view: tap a street on the map to see photos of it">
@@ -148,6 +157,7 @@ function ActionBar({ target, onRoute, share }: { target: Target; onRoute: () => 
 }
 
 function CompanyPanel({ c, origin, onClose, onRoute }: { c: MapCompany; origin: Origin | null; onClose: () => void; onRoute: () => void }) {
+  useEffect(() => { addViewed({ name: c.name, label: c.city_name || "", lat: c.location.lat, lng: c.location.lng, type: "company", slug: c.slug }); }, [c.slug]); // eslint-disable-line react-hooks/exhaustive-deps
   const [tab, setTab] = useState<"internship" | "job">(c.internships_count || !c.jobs_count ? "internship" : "job");
   const rows = c.internships.filter((i) => i.kind === tab);
   const total = tab === "job" ? c.jobs_count : c.internships_count;
@@ -163,6 +173,7 @@ function CompanyPanel({ c, origin, onClose, onRoute }: { c: MapCompany; origin: 
         <button type="button" className="btn btn-ghost btn-icon" onClick={onClose} aria-label="Close"><i className="bi bi-x-lg" /></button>
       </div>
       <ActionBar target={c} onRoute={onRoute} share={`/map?company=${c.slug}`} />
+      <div className="mb-3"><SaveMenu target={{ kind: "company", company: c.slug, label: c.name }} /></div>
       {c.photos.length > 0 && (
         <div className="map-photos" aria-label="Photos">{c.photos.map((u, i) => <img key={i} src={mediaUrl(u)} alt="" loading="lazy" />)}</div>
       )}
@@ -193,6 +204,7 @@ function CompanyPanel({ c, origin, onClose, onRoute }: { c: MapCompany; origin: 
       <Link className="btn btn-outline-primary w-100 mt-3" to={`/companies/${c.slug}`}>
         <i className="bi bi-building me-1" />Full profile, all internships &amp; reviews
       </Link>
+      <div className="mt-3"><SuggestEdit about={{ company: c.slug, name: c.name }} /></div>
     </div>
   );
 }
@@ -216,6 +228,8 @@ function PlacePanel({ base, origin, onClose, onRoute }: { base: MapPlace; origin
         <button type="button" className="btn btn-ghost btn-icon" onClick={onClose} aria-label="Close"><i className="bi bi-x-lg" /></button>
       </div>
       <ActionBar target={p} onRoute={onRoute} />
+      <div className="mb-3"><SaveMenu target={{ kind: "place", label: p.name, lat: p.location.lat, lng: p.location.lng }} /></div>
+      {/^[0-9a-f-]{36}$/.test(p.id) && <div className="mb-3"><SuggestEdit about={{ place: p.id, name: p.name }} /></div>}
       <div className="small d-grid gap-1">
         <div><i className="bi bi-geo-alt me-2 text-muted" />{p.address || p.city_name || "Address not listed"}</div>
         {origin && <div><i className="bi bi-signpost-split me-2 text-muted" />{fmtKm(distanceKm(origin.at, p.location))} {fromText(origin)} (straight line)</div>}
@@ -258,31 +272,58 @@ function stepIcon(type: string, mod: string) {
   return "arrow-up";
 }
 
-function RoutePanel({ target, me, setMe, onClose, onRoute }: {
+function RoutePanel({ target, me, setMe, onClose, onRoute, onFix, start, onShareState }: {
   target: Target; me: LatLng | null; setMe: (p: LatLng) => void; onClose: () => void; onRoute: (r: Route | null) => void;
+  onFix: (f: NavFix | null) => void;
+  /** from a shared route link */
+  start?: { origin: { label: string; at: LatLng } | null; mode: TravelMode };
+  /** keep the URL in sync so the route can be shared */
+  onShareState: (origin: LatLng | null, mode: TravelMode) => void;
 }) {
   const toast = useToast();
-  const [mode, setMode] = useState<TravelMode>("car");
+  const { user } = useAuth();
+  const [mode, setMode] = useState<TravelMode>(start?.mode || "car");
   const [pick, setPick] = useState(0);
-  const [origin, setOrigin] = useState<{ label: string; at: LatLng } | null>(me ? { label: "Your location", at: me } : null);
+  const [navigating, setNavigating] = useState(false);
+  const [origin, setOrigin] = useState<{ label: string; at: LatLng } | null>(start?.origin || (me ? { label: "Your location", at: me } : null));
+  useEffect(() => { onShareState(origin?.at || null, mode); }, [origin, mode]); // eslint-disable-line react-hooks/exhaustive-deps
   const [q, setQ] = useState("");
   const results = useGeoSearch(q, me);
   const [route, setRoute] = useState<Route | null>(null);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
+  // Up to 3 stops on the way (OSRM gives one route, no alternatives, when there are stops).
+  const [stops, setStops] = useState<{ label: string; at: LatLng }[]>([]);
+  const [addingStop, setAddingStop] = useState(false);
+  const [stopQ, setStopQ] = useState("");
+  const stopResults = useGeoSearch(addingStop ? stopQ : "", me);
+  const via = stops.map((s) => `${s.at.lat},${s.at.lng}`).join(";");
+  // Companies hiring along the chosen route.
+  const [along, setAlong] = useState<{ km: number; results: any[] } | null>(null);
+  const [alongBusy, setAlongBusy] = useState(false);
 
   useEffect(() => {
     if (!origin) return;
     let live = true;
     setBusy(true);
     setErr("");
-    api<Route>("/geo/route/", { params: { from: `${origin.at.lat},${origin.at.lng}`, to: `${target.location.lat},${target.location.lng}`, mode } })
+    setAlong(null);
+    api<Route>("/geo/route/", { params: { from: `${origin.at.lat},${origin.at.lng}`, to: `${target.location.lat},${target.location.lng}`, mode, ...(via ? { via } : {}) } })
       .then((r) => { if (live) { setRoute(r); setPick(0); onRoute(r); } })
       .catch((e) => { if (live) { setRoute(null); onRoute(null); setErr(e.message); } })
       .finally(() => { if (live) setBusy(false); });
     return () => { live = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [origin, mode, target]);
+  }, [origin, mode, target, via]);
+  const findAlong = async (km: number) => {
+    if (!chosen) return;
+    setAlongBusy(true);
+    try {
+      const r = await api<{ within_km: number; results: any[] }>("/geo/along-route/", { body: { coordinates: chosen.geometry.coordinates, within_km: km } });
+      setAlong({ km: r.within_km, results: r.results });
+    } catch (e: any) { toast(e.message, "danger"); }
+    finally { setAlongBusy(false); }
+  };
   useEffect(() => () => onRoute(null), []); // eslint-disable-line react-hooks/exhaustive-deps
   // The best route and its alternatives; the chosen one is drawn on top, the others faded.
   const options = route ? [route, ...(route.alternatives || [])] : [];
@@ -296,6 +337,15 @@ function RoutePanel({ target, me, setMe, onClose, onRoute }: {
     try { const p = await locateMe(); setMe(p); setOrigin({ label: "Your location", at: p }); }
     catch (e: any) { toast(e.message, "danger"); }
   };
+
+  if (navigating && chosen) {
+    return (
+      <div className="map-detail">
+        <NavigationPanel route={chosen} mode={mode} target={target} icon={stepIcon}
+          onRoute={(r) => onRoute(r)} onFix={onFix} onExit={() => { setNavigating(false); choose(pick); }} />
+      </div>
+    );
+  }
 
   return (
     <div className="map-detail">
@@ -325,6 +375,31 @@ function RoutePanel({ target, me, setMe, onClose, onRoute }: {
           </div>
         )}
       </div>
+      {stops.map((st, i) => (
+        <div className="route-from" key={i}>
+          <i className="bi bi-dot text-primary fs-4" aria-hidden="true" />
+          <span className="route-from-value static text-truncate flex-grow-1">Stop {i + 1}: {st.label}</span>
+          <button type="button" className="btn btn-ghost btn-sm" aria-label={`Remove stop ${st.label}`} onClick={() => setStops(stops.filter((_, j) => j !== i))}><i className="bi bi-x-lg" /></button>
+        </div>
+      ))}
+      {addingStop ? (
+        <div className="route-from">
+          <i className="bi bi-plus-circle text-primary" />
+          <div className="flex-grow-1 position-relative">
+            <input className="form-control form-control-sm" autoFocus value={stopQ} onChange={(e) => setStopQ(e.target.value)} placeholder="Add a stop on the way" aria-label="Stop" />
+            <div className="route-suggest">
+              {stopResults.map((r, i) => (
+                <button type="button" key={i} onClick={() => { setStops([...stops, { label: r.name, at: { lat: r.lat, lng: r.lng } }]); setStopQ(""); setAddingStop(false); }}>
+                  <i className="bi bi-geo-alt" /> <span><b>{r.name}</b>{r.label && <small className="d-block text-muted">{r.label}</small>}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => { setAddingStop(false); setStopQ(""); }}>Cancel</button>
+        </div>
+      ) : stops.length < 3 && origin && (
+        <button type="button" className="btn btn-link btn-sm ps-0" onClick={() => setAddingStop(true)}><i className="bi bi-plus-circle me-1" />Add stop</button>
+      )}
       <div className="route-from"><i className="bi bi-geo-alt-fill text-danger" /><span className="route-from-value static text-truncate">{target.name}</span></div>
 
       <div className="route-modes" role="tablist">
@@ -339,25 +414,80 @@ function RoutePanel({ target, me, setMe, onClose, onRoute }: {
       {err && !busy && <div className="alert alert-warning small mt-2">{err}</div>}
       {chosen && !busy && (
         <>
-          {options.length > 1 && (
-            <div className="route-options" role="radiogroup" aria-label="Routes">
-              {options.map((r, i) => (
-                <button key={i} type="button" role="radio" aria-checked={pick === i} className={pick === i ? "active" : ""} onClick={() => choose(i)}>
-                  <b>{fmtDuration(r.duration_s)}</b><span>{fmtKm(r.distance_m / 1000)}{r.summary ? ` · via ${r.summary.split(",")[0]}` : ""}</span>
-                  {i === 0 && <small>Fastest</small>}
+          <div className="route-cards" role="radiogroup" aria-label={options.length > 1 ? "Choose a route" : "Route"}>
+            {options.map((r, i) => {
+              const labels = r.labels || [];
+              return (
+                <button key={i} type="button" role="radio" aria-checked={pick === i} className={`route-card ${pick === i ? "active" : ""}`} onClick={() => choose(i)}>
+                  <div className="d-flex align-items-baseline gap-2">
+                    <span className="route-card-no">Route {i + 1}</span>
+                    {labels.includes("fastest") && <span className="badge text-bg-success">Fastest</span>}
+                    {labels.includes("shortest") && <span className="badge text-bg-primary">Shortest</span>}
+                  </div>
+                  <div className="route-card-main"><b>{fmtDuration(r.duration_s)}</b><span>{fmtKm(r.distance_m / 1000)}</span></div>
+                  {(r.main_roads?.length || r.summary) && <div className="route-card-via text-truncate">via {(r.main_roads?.length ? r.main_roads : [r.summary!]).join(", ")}</div>}
+                  {options.length > 1 && i > 0 && options[0].duration_s < r.duration_s && (
+                    <div className="route-card-note">{fmtDuration(r.duration_s - options[0].duration_s)} slower{r.distance_m < options[0].distance_m ? `, ${fmtKm((options[0].distance_m - r.distance_m) / 1000)} shorter` : ""}</div>
+                  )}
                 </button>
-              ))}
-            </div>
-          )}
-          <div className="route-summary">
-            <div><b className="fs-5 text-success">{fmtDuration(chosen.duration_s)}</b> <span className="text-muted">({fmtKm(chosen.distance_m / 1000)})</span></div>
-            <div className="small text-muted">
-              {mode === "car" ? "Typical travel time without live traffic" : "Using paths suited to this mode"}
-            </div>
+              );
+            })}
           </div>
-          <a className="btn btn-primary w-100 mb-3" href={directionsUrl(target, { mode, origin: origin?.at })} target="_blank" rel="noopener noreferrer">
-            <i className="bi bi-cursor-fill me-1" />Start navigation in your maps app
-          </a>
+          <div className="small text-muted mb-2">
+            {mode === "car" ? "Typical travel times without live traffic." : "Using paths suited to this mode."}{options.length === 1 ? " The router found one route." : ""}
+          </div>
+          <div className="d-grid gap-2 mb-3">
+            <button type="button" className="btn btn-accent btn-lg" onClick={() => setNavigating(true)}><i className="bi bi-cursor-fill me-1" />Start navigation</button>
+            <div className="d-flex gap-2">
+              <a className="btn btn-outline-primary btn-sm flex-grow-1" href={directionsUrl(target, { mode, origin: origin?.at })} target="_blank" rel="noopener noreferrer">
+                <i className="bi bi-box-arrow-up-right me-1" />Open in maps app
+              </a>
+              <button type="button" className="btn btn-outline-primary btn-sm flex-grow-1" onClick={async () => {
+                const url = window.location.href;
+                try {
+                  if (navigator.share) await navigator.share({ title: `Route to ${target.name}`, url });
+                  else { await navigator.clipboard.writeText(url); toast("Route link copied."); }
+                } catch { /* cancelled */ }
+              }}><i className="bi bi-share me-1" />Share route</button>
+            </div>
+            {user?.role === "student" && origin && (
+              <button type="button" className="btn btn-outline-primary btn-sm" onClick={async () => {
+                try {
+                  await api("/student/routes/", { body: {
+                    name: `${origin.label === "Your location" ? "My location" : origin.label} → ${target.name}`.slice(0, 80),
+                    from_label: origin.label, from_lat: origin.at.lat.toFixed(6), from_lng: origin.at.lng.toFixed(6),
+                    to_label: target.name, to_lat: target.location.lat.toFixed(6), to_lng: target.location.lng.toFixed(6), mode,
+                    target: new URLSearchParams(window.location.search).get("company") ? `company=${new URLSearchParams(window.location.search).get("company")}` : "",
+                  } });
+                  toast("Route saved. Find it under Saved → Routes.");
+                } catch (e: any) { toast(e.message, "danger"); }
+              }}><i className="bi bi-bookmark-star me-1" />Save route</button>
+            )}
+          </div>
+          <div className="along-route mb-3">
+            {!along ? (
+              <button type="button" className="btn btn-outline-primary btn-sm w-100" onClick={() => findAlong(1)} disabled={alongBusy}>
+                {alongBusy ? <span className="spinner-border spinner-border-sm me-1" /> : <i className="bi bi-search me-1" />}Companies hiring along this route
+              </button>
+            ) : (
+              <>
+                <div className="d-flex align-items-center gap-2 mb-1">
+                  <span className="small fw-semibold flex-grow-1">Along the route (within</span>
+                  <select className="form-select form-select-sm w-auto" value={along.km} onChange={(e) => findAlong(Number(e.target.value))} aria-label="Distance from the route">
+                    {[0.5, 1, 2, 5].map((k) => <option key={k} value={k}>{k} km</option>)}
+                  </select>
+                  <span className="small fw-semibold">)</span>
+                </div>
+                {along.results.length ? along.results.map((c) => (
+                  <div key={c.id} className="d-flex align-items-center gap-2 py-1 border-bottom small">
+                    <Link className="flex-grow-1 min-w-0 text-truncate" to={`/map?company=${c.slug}`}><b>{c.name}</b> <span className="text-muted">· {c.office} · {fmtKm(c.off_route_km)} off route</span></Link>
+                    {c.open_count > 0 && <span className="chip chip-green">{c.open_count} open</span>}
+                    {stops.length < 3 && <button type="button" className="btn btn-ghost btn-sm" title="Add as a stop" aria-label={`Add ${c.name} as a stop`} onClick={() => setStops([...stops, { label: c.name, at: c.location }])}><i className="bi bi-plus-circle" /></button>}
+                  </div>
+                )) : <div className="small text-muted">No verified companies within {along.km} km of this route.</div>}
+              </>
+            )}
+          </div>
           <ol className="route-steps">
             {chosen.steps.map((s, i) => (
               <li key={i}>
@@ -400,11 +530,47 @@ export default function MapPage() {
   const [otherPlace, setOtherPlace] = useState("");
   const [places, setPlaces] = useState<MapPlace[]>([]);
   const [zoom, setZoom] = useState(4);
-  const [routing, setRouting] = useState(false);
+  // Directions open? Also true when the page is opened from a shared route link (?dir=1&from=lat,lng&mode=car).
+  const [routing, setRouting] = useState(query.dir === "1");
+  const shared = useRef(query.dir === "1" ? (() => {
+    const [la, ln] = String(query.from || "").split(",").map(Number);
+    const mode = (["car", "bike", "foot"].includes(query.mode) ? query.mode : "car") as TravelMode;
+    return { origin: Number.isFinite(la) && Number.isFinite(ln) && query.from ? { label: "Shared start point", at: { lat: la, lng: ln } } : null, mode };
+  })() : undefined);
+  const [fix, setFix] = useState<NavFix | null>(null);
   const [route, setRoute] = useState<Route | null>(null);
   const [searched, setSearched] = useState<MapPlace | null>(null);
   const [area, setArea] = useState<SearchArea | null>(null);
   const [streetView, setStreetView] = useState(false);
+  const [heatmap, setHeatmap] = useState(false);
+  // A student's saved Home / College, as one-tap starting points.
+  const auth = useAuth();
+  const [myPlaces, setMyPlaces] = useState<{ label: string; icon: string; at: LatLng }[]>([]);
+  useEffect(() => {
+    if (auth.user?.role !== "student") { setMyPlaces([]); return; }
+    api<any>("/student/profile/").then((p) => setMyPlaces([
+      ...(p.home_lat ? [{ label: p.home_label || "Home", icon: "house-door", at: { lat: Number(p.home_lat), lng: Number(p.home_lng) } }] : []),
+      ...(p.college_lat ? [{ label: p.college_label || "College", icon: "mortarboard", at: { lat: Number(p.college_lat), lng: Number(p.college_lng) } }] : []),
+    ])).catch(() => setMyPlaces([]));
+  }, [auth.user?.role]);
+  const [recent, setRecent] = useState<RecentSearch[]>(loadRecent);
+  const remember = (r: RecentSearch) => setRecent((cur) => addRecent(cur, r));
+  // Nearby useful places (OpenStreetMap), loaded for the map view when zoomed in.
+  const [nearbyKinds, setNearbyKinds] = useState<string[]>([]);
+  const [amenities, setAmenities] = useState<Amenity[]>([]);
+  const [amenityHint, setAmenityHint] = useState("");
+  const amenitySeq = useRef(0);
+  const loadAmenities = async (bbox: [number, number, number, number] | null, z: number, kinds: string[]) => {
+    const id = ++amenitySeq.current;
+    if (!kinds.length || !bbox) { setAmenities([]); setAmenityHint(""); return; }
+    if (z < 11) { setAmenities([]); setAmenityHint("Zoom in to see nearby places."); return; }
+    try {
+      const r = await api<{ results: Amenity[]; zoom_in: boolean }>("/geo/amenities/", { params: { bbox: bbox.join(","), kinds: kinds.join(",") } });
+      if (id !== amenitySeq.current) return;
+      setAmenities(r.results);
+      setAmenityHint(r.zoom_in ? "Zoom in to see nearby places." : r.results.length ? "" : "None of these in this area yet.");
+    } catch { if (id === amenitySeq.current) { setAmenities([]); setAmenityHint("Couldn't load nearby places."); } }
+  };
   // Pin the searched place at once; draw its outline when OpenStreetMap has one (villages often don't).
   const AREA_KINDS: Record<string, string> = { city: "city", town: "town", village: "village", hamlet: "village", locality: "locality",
     suburb: "locality", neighbourhood: "locality", quarter: "locality", district: "district", county: "district", state: "state" };
@@ -440,12 +606,26 @@ export default function MapPage() {
   }, [params.q, params.category, params.hiring, params.kind, geo.near, geo.radius_km]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { loadPlaces(viewport.current, zoom); }, [loadPlaces]); // eslint-disable-line react-hooks/exhaustive-deps
   const vpTimer = useRef<number | undefined>(undefined);
+  const kindsRef = useRef(nearbyKinds);
+  kindsRef.current = nearbyKinds;
   const onViewport = useCallback((bbox: [number, number, number, number], z: number) => {
     viewport.current = bbox;
     setZoom(z);
     window.clearTimeout(vpTimer.current);
-    vpTimer.current = window.setTimeout(() => loadPlaces(bbox, z), 300);
-  }, [loadPlaces]);
+    vpTimer.current = window.setTimeout(() => { loadPlaces(bbox, z); loadAmenities(bbox, z, kindsRef.current); }, 300);
+  }, [loadPlaces]); // eslint-disable-line react-hooks/exhaustive-deps
+  const toggleKind = (k: string) => {
+    const next = nearbyKinds.includes(k) ? nearbyKinds.filter((x) => x !== k) : [...nearbyKinds, k];
+    setNearbyKinds(next);
+    loadAmenities(viewport.current, zoom, next);
+  };
+  // Tapping a nearby place opens it like a searched place: details, distance and directions.
+  const openAmenity = (a: Amenity) => {
+    const id = `amenity:${a.id}`;
+    setSearched({ id, name: a.name, kind: "search", category: a.kind_label, category_slug: null, city_name: a.address,
+      address: a.address, website: a.website, location: { lat: a.lat, lng: a.lng, precise: true } });
+    update({ place: id, company: "", dir: "", from: "", mode: "" }, false);
+  };
 
   const allPlaces = useMemo(() => (searched ? [...places, searched] : places), [places, searched]);
 
@@ -455,12 +635,13 @@ export default function MapPage() {
   const selPlace = selection?.kind === "place" ? allPlaces.find((p) => p.id === selection.id) || null : null;
   const target: Target | null = selCompany || selPlace;
 
+  const noRoute = { dir: "", from: "", mode: "" };
   const select = (s: Selection) => {
     setRouting(false);
     setSheetOpen(false);
-    if (!s) return update({ company: "", place: "" }, false);
-    if (s.kind === "company") update({ company: companies.find((c) => c.id === s.id)?.slug || "", place: "" }, false);
-    else update({ place: s.id, company: "" }, false);
+    if (!s) return update({ company: "", place: "", ...noRoute }, false);
+    if (s.kind === "company") update({ company: companies.find((c) => c.id === s.id)?.slug || "", place: "", ...noRoute }, false);
+    else update({ place: s.id, company: "", ...noRoute }, false);
   };
 
   const nearMe = async () => {
@@ -477,6 +658,7 @@ export default function MapPage() {
   // Address / area search result -> temporary pin, selected.
   const goTo = (r: GeoResult) => {
     const id = `geo:${r.lat},${r.lng}`;
+    remember({ name: r.name, label: r.label, lat: r.lat, lng: r.lng, type: r.type });
     setFocus(false);
     setQ("");
     setOrigin({ label: r.name, at: { lat: r.lat, lng: r.lng } });
@@ -488,7 +670,10 @@ export default function MapPage() {
 
   let panel: ReactNode = null;
   if (routing && target) {
-    panel = <RoutePanel target={target} me={me} setMe={setMe} onClose={() => setRouting(false)} onRoute={setRoute} />;
+    panel = <RoutePanel target={target} me={me} setMe={setMe} onRoute={setRoute} start={shared.current}
+      onClose={() => { setRouting(false); shared.current = undefined; update(noRoute, false); }}
+      onFix={(f) => { setFix(f); if (f) setMe(f.at); }}
+      onShareState={(o, mode) => update({ dir: "1", from: o ? `${o.lat.toFixed(5)},${o.lng.toFixed(5)}` : "", mode }, false)} />;
   } else if (selCompany) {
     panel = <CompanyPanel c={selCompany} origin={origin} onClose={() => select(null)} onRoute={() => setRouting(true)} />;
   } else if (selPlace?.kind === "search") {
@@ -518,6 +703,19 @@ export default function MapPage() {
               <input className="form-control" type="search" value={q} onChange={(e) => setQ(e.target.value)} onFocus={() => setFocus(true)}
                 onBlur={() => setTimeout(() => setFocus(false), 200)} placeholder="Search companies, areas or addresses" aria-label="Search the map" />
             </div>
+            {focus && !q.trim() && recent.length > 0 && (
+              <div className="map-suggest" aria-label="Recent searches">
+                <div className="d-flex justify-content-between align-items-center px-3 pt-2 small text-muted">
+                  <span>Recent searches</span>
+                  <button type="button" className="btn btn-link btn-sm p-0" onMouseDown={(e) => e.preventDefault()} onClick={() => setRecent(clearRecent())}>Clear</button>
+                </div>
+                {recent.map((r, i) => (
+                  <button type="button" key={i} onMouseDown={(e) => e.preventDefault()} onClick={() => goTo(r)}>
+                    <i className="bi bi-clock-history" /><span><b>{r.name}</b>{r.label && <small className="d-block text-muted">{r.label}</small>}</span>
+                  </button>
+                ))}
+              </div>
+            )}
             {focus && (matching.length > 0 || geoResults.length > 0) && (
               <div className="map-suggest">
                 {matching.map((c) => (
@@ -549,12 +747,22 @@ export default function MapPage() {
             <button type="button" className={`btn btn-sm ${origin?.label === "you" ? "btn-primary" : "btn-outline-primary"}`} onClick={nearMe} disabled={locating}>
               {locating ? <span className="spinner-border spinner-border-sm me-1" /> : <i className="bi bi-crosshair me-1" />}Near me
             </button>
+            {myPlaces.map((p) => (
+              <button key={p.icon} type="button" className={`btn btn-sm ${origin?.label === p.label ? "btn-primary" : "btn-outline-primary"}`}
+                onClick={() => { setOrigin({ label: p.label, at: p.at }); setArea(null); }} title={`Distances from ${p.label}`}>
+                <i className={`bi bi-${p.icon} me-1`} />{p.icon === "house-door" ? "Home" : "College"}
+              </button>
+            ))}
           </div>
           <PlaceField label="Search around any city, town or village" hideLabel withMapResults clearable={false} className="mt-2 mb-0 place-field-sm"
             value={otherPlace} placeholder={origin && origin.label !== "you" ? `Around ${origin.label}` : "Search around any city, town or village…"}
             onChange={(id, p) => {
               setOtherPlace(id);
-              if (p) { setOrigin({ label: p.name, at: { lat: p.lat, lng: p.lng } }); showArea(p.name, { lat: p.lat, lng: p.lng }, p.kind); }
+              if (p) {
+                setOrigin({ label: p.name, at: { lat: p.lat, lng: p.lng } });
+                showArea(p.name, { lat: p.lat, lng: p.lng }, p.kind);
+                remember({ name: p.name, label: p.label, lat: p.lat, lng: p.lng, type: p.kind });
+              }
             }} />
           <div className="map-filters d-flex flex-nowrap gap-2 mt-2">
             <select className="form-select form-select-sm flex-grow-1" value={radius || ""} onChange={(e) => setRadius(e.target.value)} aria-label="Distance">
@@ -562,6 +770,16 @@ export default function MapPage() {
               {RADII.map((km) => <option key={km} value={km}>Within {km} km</option>)}
             </select>
             {origin && <button type="button" className="btn btn-sm btn-ghost text-nowrap text-truncate" style={{ maxWidth: "50%" }} onClick={() => { setOrigin(null); setOtherPlace(""); setArea(null); update({ radius: "" }, false); }} aria-label={`Clear location ${origin.label === "you" ? "(my location)" : origin.label}`}><i className="bi bi-x-lg me-1" />{origin.label === "you" ? "My location" : origin.label}</button>}
+          </div>
+          <div className="map-nearby mt-2" role="group" aria-label="Show nearby places">
+            <span className="small text-muted me-1">Nearby:</span>
+            {Object.entries(AMENITY_STYLE).map(([k, st]) => (
+              <button key={k} type="button" className={`map-nearby-chip ${nearbyKinds.includes(k) ? "active" : ""}`} aria-pressed={nearbyKinds.includes(k)}
+                style={{ ["--chip" as any]: st.color }} onClick={() => toggleKind(k)}>
+                <i className={`bi bi-${st.icon}`} aria-hidden="true" />{st.label}
+              </button>
+            ))}
+            {amenityHint && <div className="small text-muted w-100 mt-1">{amenityHint}</div>}
           </div>
         </div>
 
@@ -585,6 +803,7 @@ export default function MapPage() {
                 {!params.hiring && zoom < PLACES_MIN_ZOOM && (
                   <div className="p-3 small text-muted"><i className="bi bi-zoom-in me-1" />Zoom into a city to also see other real offices from OpenStreetMap.</div>
                 )}
+                <div className="p-3 border-top"><SuggestEdit about={null} /></div>
               </div>
             )}
           </div>
@@ -594,11 +813,13 @@ export default function MapPage() {
         <ExploreMap
           companies={companies} places={allPlaces} selection={selection} me={me} route={route} styleKey={styleKey} tilt={tilt}
           circle={origin && radius ? { at: origin.at, km: radius } : null} focus={origin?.at || null} area={area}
-          streetView={streetView} onStreetViewDone={() => setStreetView(false)}
+          streetView={streetView} onStreetViewDone={() => setStreetView(false)} follow={fix}
+          amenities={amenities} onAmenity={openAmenity} heatmap={heatmap}
           onSelect={(s) => select(s)} onViewport={onViewport}
           fitKey={`${params.q}|${params.category}|${params.hiring}|${params.kind}|${!!data}|${origin ? `${origin.at.lat},${origin.at.lng}` : ""}|${radius}|${resetN}`}
         />
         <MapControls styleKey={styleKey} setStyleKey={setStyleKey} tilt={tilt} setTilt={setTilt} onReset={() => { setTilt(false); setResetN((n) => n + 1); }}
+          heatmap={heatmap} setHeatmap={setHeatmap}
           streetView={streetView} setStreetView={(on) => { setStreetView(on); if (on) toast("Tap a street on the map to see street view there."); }} />
         {!panel && (
           <button type="button" className="map-view-toggle" onClick={() => setSheetOpen(!sheetOpen)} aria-pressed={sheetOpen}>
