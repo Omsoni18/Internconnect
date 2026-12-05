@@ -593,3 +593,11 @@ img, video, iframe { max-width: 100%; }
   border-left: 7px solid transparent; border-right: 7px solid transparent; border-bottom: 12px solid #1a56b8;
   transform: translate(-50%, -50%) rotate(var(--heading)) translateY(-16px); }
 .map-me { position: relative; }
+/* ---------- Nearby places chips, coordinates ---------- */
+.map-nearby { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; }
+.map-nearby-chip { border: 1px solid var(--bs-border-color); background: #fff; border-radius: 999px; padding: .2rem .6rem; font-size: .8rem; display: inline-flex; align-items: center; gap: .3rem; color: #334155; }
+.map-nearby-chip i { color: var(--chip); }
+.map-nearby-chip.active { background: var(--chip); border-color: var(--chip); color: #fff; }
+.map-nearby-chip.active i { color: #fff; }
+.map-coords { position: absolute; left: 110px; bottom: 10px; z-index: 2; border: 0; background: rgba(255,255,255,.88); border-radius: 6px; padding: 1px 6px; font-size: .72rem; color: #334155; font-variant-numeric: tabular-nums; }
+@media (max-width: 991.98px) { .map-coords { display: none; } }

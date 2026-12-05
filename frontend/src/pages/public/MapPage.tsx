@@ -1,7 +1,8 @@
 import PlaceField from "../../components/PlaceField";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { ExploreMap, type SearchArea } from "../../components/MapView";
+import { AMENITY_STYLE, ExploreMap, type Amenity, type SearchArea } from "../../components/MapView";
+import { addRecent, clearRecent, loadRecent, type RecentSearch } from "../../lib/recent";
 import NavigationPanel, { type NavFix } from "../../components/NavigationPanel";
 import { useToast } from "../../components/toast";
 import { ErrorState, LogoBox, Stars } from "../../components/ui";
@@ -62,9 +63,9 @@ function useGeoSearch(q: string, near: LatLng | null) {
   return results;
 }
 
-function MapControls({ styleKey, setStyleKey, tilt, setTilt, onReset, streetView, setStreetView }: {
+function MapControls({ styleKey, setStyleKey, tilt, setTilt, onReset, streetView, setStreetView, heatmap, setHeatmap }: {
   styleKey: MapStyleKey; setStyleKey: (s: MapStyleKey) => void; tilt: boolean; setTilt: (b: boolean) => void; onReset: () => void;
-  streetView: boolean; setStreetView: (b: boolean) => void;
+  streetView: boolean; setStreetView: (b: boolean) => void; heatmap: boolean; setHeatmap: (b: boolean) => void;
 }) {
   const opts: { key: MapStyleKey; label: string; icon: string }[] = [
     { key: "streets", label: "Standard", icon: "map" },
@@ -81,6 +82,10 @@ function MapControls({ styleKey, setStyleKey, tilt, setTilt, onReset, streetView
       ))}
       <button type="button" className={tilt ? "active" : ""} aria-pressed={tilt} onClick={() => setTilt(!tilt)} title="Tilt the map to see 3D buildings">
         <i className="bi bi-badge-3d" /><span>3D</span>
+      </button>
+      <button type="button" className={heatmap ? "active" : ""} aria-pressed={heatmap} onClick={() => setHeatmap(!heatmap)}
+        title="Heatmap of open internships and jobs">
+        <i className="bi bi-fire" /><span>Heatmap</span>
       </button>
       <button type="button" className={streetView ? "active" : ""} aria-pressed={streetView} onClick={() => setStreetView(!streetView)}
         title="Street view: tap a street on the map to see photos of it">
@@ -447,6 +452,25 @@ export default function MapPage() {
   const [searched, setSearched] = useState<MapPlace | null>(null);
   const [area, setArea] = useState<SearchArea | null>(null);
   const [streetView, setStreetView] = useState(false);
+  const [heatmap, setHeatmap] = useState(false);
+  const [recent, setRecent] = useState<RecentSearch[]>(loadRecent);
+  const remember = (r: RecentSearch) => setRecent((cur) => addRecent(cur, r));
+  // Nearby useful places (OpenStreetMap), loaded for the map view when zoomed in.
+  const [nearbyKinds, setNearbyKinds] = useState<string[]>([]);
+  const [amenities, setAmenities] = useState<Amenity[]>([]);
+  const [amenityHint, setAmenityHint] = useState("");
+  const amenitySeq = useRef(0);
+  const loadAmenities = async (bbox: [number, number, number, number] | null, z: number, kinds: string[]) => {
+    const id = ++amenitySeq.current;
+    if (!kinds.length || !bbox) { setAmenities([]); setAmenityHint(""); return; }
+    if (z < 11) { setAmenities([]); setAmenityHint("Zoom in to see nearby places."); return; }
+    try {
+      const r = await api<{ results: Amenity[]; zoom_in: boolean }>("/geo/amenities/", { params: { bbox: bbox.join(","), kinds: kinds.join(",") } });
+      if (id !== amenitySeq.current) return;
+      setAmenities(r.results);
+      setAmenityHint(r.zoom_in ? "Zoom in to see nearby places." : r.results.length ? "" : "None of these in this area yet.");
+    } catch { if (id === amenitySeq.current) { setAmenities([]); setAmenityHint("Couldn't load nearby places."); } }
+  };
   // Pin the searched place at once; draw its outline when OpenStreetMap has one (villages often don't).
   const AREA_KINDS: Record<string, string> = { city: "city", town: "town", village: "village", hamlet: "village", locality: "locality",
     suburb: "locality", neighbourhood: "locality", quarter: "locality", district: "district", county: "district", state: "state" };
@@ -482,12 +506,26 @@ export default function MapPage() {
   }, [params.q, params.category, params.hiring, params.kind, geo.near, geo.radius_km]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { loadPlaces(viewport.current, zoom); }, [loadPlaces]); // eslint-disable-line react-hooks/exhaustive-deps
   const vpTimer = useRef<number | undefined>(undefined);
+  const kindsRef = useRef(nearbyKinds);
+  kindsRef.current = nearbyKinds;
   const onViewport = useCallback((bbox: [number, number, number, number], z: number) => {
     viewport.current = bbox;
     setZoom(z);
     window.clearTimeout(vpTimer.current);
-    vpTimer.current = window.setTimeout(() => loadPlaces(bbox, z), 300);
-  }, [loadPlaces]);
+    vpTimer.current = window.setTimeout(() => { loadPlaces(bbox, z); loadAmenities(bbox, z, kindsRef.current); }, 300);
+  }, [loadPlaces]); // eslint-disable-line react-hooks/exhaustive-deps
+  const toggleKind = (k: string) => {
+    const next = nearbyKinds.includes(k) ? nearbyKinds.filter((x) => x !== k) : [...nearbyKinds, k];
+    setNearbyKinds(next);
+    loadAmenities(viewport.current, zoom, next);
+  };
+  // Tapping a nearby place opens it like a searched place: details, distance and directions.
+  const openAmenity = (a: Amenity) => {
+    const id = `amenity:${a.id}`;
+    setSearched({ id, name: a.name, kind: "search", category: a.kind_label, category_slug: null, city_name: a.address,
+      address: a.address, website: a.website, location: { lat: a.lat, lng: a.lng, precise: true } });
+    update({ place: id, company: "", dir: "", from: "", mode: "" }, false);
+  };
 
   const allPlaces = useMemo(() => (searched ? [...places, searched] : places), [places, searched]);
 
@@ -520,6 +558,7 @@ export default function MapPage() {
   // Address / area search result -> temporary pin, selected.
   const goTo = (r: GeoResult) => {
     const id = `geo:${r.lat},${r.lng}`;
+    remember({ name: r.name, label: r.label, lat: r.lat, lng: r.lng, type: r.type });
     setFocus(false);
     setQ("");
     setOrigin({ label: r.name, at: { lat: r.lat, lng: r.lng } });
@@ -564,6 +603,19 @@ export default function MapPage() {
               <input className="form-control" type="search" value={q} onChange={(e) => setQ(e.target.value)} onFocus={() => setFocus(true)}
                 onBlur={() => setTimeout(() => setFocus(false), 200)} placeholder="Search companies, areas or addresses" aria-label="Search the map" />
             </div>
+            {focus && !q.trim() && recent.length > 0 && (
+              <div className="map-suggest" aria-label="Recent searches">
+                <div className="d-flex justify-content-between align-items-center px-3 pt-2 small text-muted">
+                  <span>Recent searches</span>
+                  <button type="button" className="btn btn-link btn-sm p-0" onMouseDown={(e) => e.preventDefault()} onClick={() => setRecent(clearRecent())}>Clear</button>
+                </div>
+                {recent.map((r, i) => (
+                  <button type="button" key={i} onMouseDown={(e) => e.preventDefault()} onClick={() => goTo(r)}>
+                    <i className="bi bi-clock-history" /><span><b>{r.name}</b>{r.label && <small className="d-block text-muted">{r.label}</small>}</span>
+                  </button>
+                ))}
+              </div>
+            )}
             {focus && (matching.length > 0 || geoResults.length > 0) && (
               <div className="map-suggest">
                 {matching.map((c) => (
@@ -600,7 +652,11 @@ export default function MapPage() {
             value={otherPlace} placeholder={origin && origin.label !== "you" ? `Around ${origin.label}` : "Search around any city, town or village…"}
             onChange={(id, p) => {
               setOtherPlace(id);
-              if (p) { setOrigin({ label: p.name, at: { lat: p.lat, lng: p.lng } }); showArea(p.name, { lat: p.lat, lng: p.lng }, p.kind); }
+              if (p) {
+                setOrigin({ label: p.name, at: { lat: p.lat, lng: p.lng } });
+                showArea(p.name, { lat: p.lat, lng: p.lng }, p.kind);
+                remember({ name: p.name, label: p.label, lat: p.lat, lng: p.lng, type: p.kind });
+              }
             }} />
           <div className="map-filters d-flex flex-nowrap gap-2 mt-2">
             <select className="form-select form-select-sm flex-grow-1" value={radius || ""} onChange={(e) => setRadius(e.target.value)} aria-label="Distance">
@@ -608,6 +664,16 @@ export default function MapPage() {
               {RADII.map((km) => <option key={km} value={km}>Within {km} km</option>)}
             </select>
             {origin && <button type="button" className="btn btn-sm btn-ghost text-nowrap text-truncate" style={{ maxWidth: "50%" }} onClick={() => { setOrigin(null); setOtherPlace(""); setArea(null); update({ radius: "" }, false); }} aria-label={`Clear location ${origin.label === "you" ? "(my location)" : origin.label}`}><i className="bi bi-x-lg me-1" />{origin.label === "you" ? "My location" : origin.label}</button>}
+          </div>
+          <div className="map-nearby mt-2" role="group" aria-label="Show nearby places">
+            <span className="small text-muted me-1">Nearby:</span>
+            {Object.entries(AMENITY_STYLE).map(([k, st]) => (
+              <button key={k} type="button" className={`map-nearby-chip ${nearbyKinds.includes(k) ? "active" : ""}`} aria-pressed={nearbyKinds.includes(k)}
+                style={{ ["--chip" as any]: st.color }} onClick={() => toggleKind(k)}>
+                <i className={`bi bi-${st.icon}`} aria-hidden="true" />{st.label}
+              </button>
+            ))}
+            {amenityHint && <div className="small text-muted w-100 mt-1">{amenityHint}</div>}
           </div>
         </div>
 
@@ -641,10 +707,12 @@ export default function MapPage() {
           companies={companies} places={allPlaces} selection={selection} me={me} route={route} styleKey={styleKey} tilt={tilt}
           circle={origin && radius ? { at: origin.at, km: radius } : null} focus={origin?.at || null} area={area}
           streetView={streetView} onStreetViewDone={() => setStreetView(false)} follow={fix}
+          amenities={amenities} onAmenity={openAmenity} heatmap={heatmap}
           onSelect={(s) => select(s)} onViewport={onViewport}
           fitKey={`${params.q}|${params.category}|${params.hiring}|${params.kind}|${!!data}|${origin ? `${origin.at.lat},${origin.at.lng}` : ""}|${radius}|${resetN}`}
         />
         <MapControls styleKey={styleKey} setStyleKey={setStyleKey} tilt={tilt} setTilt={setTilt} onReset={() => { setTilt(false); setResetN((n) => n + 1); }}
+          heatmap={heatmap} setHeatmap={setHeatmap}
           streetView={streetView} setStreetView={(on) => { setStreetView(on); if (on) toast("Tap a street on the map to see street view there."); }} />
         {!panel && (
           <button type="button" className="map-view-toggle" onClick={() => setSheetOpen(!sheetOpen)} aria-pressed={sheetOpen}>

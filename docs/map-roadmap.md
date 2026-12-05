@@ -15,11 +15,11 @@ Status labels:
 - **Done:** zoom, pan, rotate and compass (NavigationControl), full screen, scale bar, and current location with clear permission-denied messages.
 - **Done:** map/list toggle, mobile bottom sheet, desktop sidebar plus map, custom company pins with logo and open-roles badge, clustering, selected pin state, preview panel, loading/slow/failed states and empty list states.
 - **Done:** results follow the map viewport (OpenStreetMap offices loaded by bounds).
-- **Missing:** a coordinate display.
+- **Phase 2:** a coordinate display (map centre, click to copy).
 
 ### Layers
 - **Done:** Standard, Light, Dark and Satellite (hybrid, with roads), 3D tilt with buildings, company pins and other offices (OSM places).
-- **Missing:** an internship/job density heatmap, which can be built from our own listings.
+- **Phase 2:** an opportunity heatmap, weighted by open internships and jobs.
 - **Unavailable:** terrain (needs an elevation tile source), transit lines (no GTFS for India), cycling layer (no cycle-tile source) and live traffic (no traffic provider).
 
 ### Search
@@ -31,7 +31,8 @@ Status labels:
   - radius filters
   - category and industry filters
   - word-start and accent-insensitive matching
-- **Missing:** recent searches (per device), and the 5 km and 100 km radius options.
+- **Done:** 5, 10, 25, 50 and 100 km radius options.
+- **Phase 2:** recent searches (stored only on the device, with a Clear button).
 
 ### Company details
 - **Done:**
@@ -57,7 +58,7 @@ Status labels:
 
 ### Nearby
 - **Done:** companies, internships and jobs near me, with 10–50 km radii, plus OSM offices.
-- **Missing:** colleges, coworking spaces, libraries, hostels/PGs and stations. These are in OpenStreetMap and can use the same import pipeline.
+- **Phase 2:** colleges, coworking spaces, libraries, hostels and stations from OpenStreetMap, using the same monthly import. PG accommodation is rarely tagged in OpenStreetMap, so it isn't listed separately.
 
 ### Reviews
 - **Done:**

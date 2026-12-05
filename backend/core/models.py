@@ -154,3 +154,32 @@ class AuditLog(models.Model):
 
     def __str__(self):
         return f"{self.created_at:%Y-%m-%d %H:%M} {self.action}"
+
+
+class Amenity(models.Model):
+    """Useful places for students near offices: colleges, coworking spaces, libraries, hostels and
+    stations. Imported from the OpenStreetMap India extract (``import_amenities``); data
+    © OpenStreetMap contributors, ODbL."""
+
+    class Kind(models.TextChoices):
+        COLLEGE = "college", "College / university"
+        COWORKING = "coworking", "Coworking space"
+        LIBRARY = "library", "Library"
+        HOSTEL = "hostel", "Hostel / student housing"
+        STATION = "station", "Station"
+
+    osm_type = models.CharField(max_length=8)
+    osm_id = models.BigIntegerField()
+    kind = models.CharField(max_length=12, choices=Kind.choices, db_index=True)
+    name = models.CharField(max_length=200)
+    address = models.CharField(max_length=255, blank=True)
+    website = models.URLField(blank=True)
+    latitude = models.DecimalField(max_digits=9, decimal_places=6)
+    longitude = models.DecimalField(max_digits=9, decimal_places=6)
+
+    class Meta:
+        ordering = ["name"]
+        constraints = [models.UniqueConstraint(fields=["osm_type", "osm_id"], name="uniq_amenity_osm_object")]
+
+    def __str__(self):
+        return f"{self.name} ({self.get_kind_display()})"

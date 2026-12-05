@@ -79,10 +79,20 @@ function circlePolygon(c: LatLng, km: number, steps = 72) {
   return { type: "Feature", geometry: { type: "Polygon", coordinates: [coords] }, properties: {} };
 }
 
+/** A useful place near offices (OpenStreetMap): college, coworking, library, hostel or station. */
+export type Amenity = { id: number; kind: string; kind_label: string; name: string; address: string; website: string; lat: number; lng: number };
+export const AMENITY_STYLE: Record<string, { color: string; icon: string; label: string }> = {
+  college: { color: "#6f42c1", icon: "mortarboard-fill", label: "Colleges" },
+  coworking: { color: "#0d9488", icon: "laptop", label: "Coworking" },
+  library: { color: "#b45309", icon: "book-fill", label: "Libraries" },
+  hostel: { color: "#be185d", icon: "house-door-fill", label: "Hostels" },
+  station: { color: "#2563eb", icon: "train-front-fill", label: "Stations" },
+};
+
 /** A searched place: a pin, plus its outline when OpenStreetMap has one (city / town / village boundary). */
 export type SearchArea = { at: LatLng; label: string; outline: any | null; bbox: [number, number, number, number] | null; pin: boolean };
 
-export function ExploreMap({ companies, places, selection, onSelect, me, fitKey, route, styleKey, tilt, onViewport, circle, focus, area, streetView = false, onStreetViewDone, follow = null }: {
+export function ExploreMap({ companies, places, selection, onSelect, me, fitKey, route, styleKey, tilt, onViewport, circle, focus, area, streetView = false, onStreetViewDone, follow = null, amenities = [], onAmenity, heatmap = false }: {
   companies: MapCompany[];
   places: MapPlace[];
   selection: Selection;
@@ -105,6 +115,11 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
   onStreetViewDone?: () => void;
   /** live navigation: keep the camera on the user, heading up */
   follow?: { at: LatLng; heading: number | null } | null;
+  /** nearby colleges, coworking, libraries, hostels, stations in view */
+  amenities?: Amenity[];
+  onAmenity?: (a: Amenity) => void;
+  /** where the open internships and jobs are (weighted by open roles) */
+  heatmap?: boolean;
 }) {
   const [status, setStatus] = useState<"loading" | "slow" | "ready" | "failed">("loading");
   const el = useRef<HTMLDivElement>(null);
@@ -117,8 +132,11 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
   const areaData = useRef<any>({ type: "FeatureCollection", features: [] });
   const areaMarker = useRef<Marker | null>(null);
   const selKey = selection ? `${selection.kind}:${selection.id}` : "";
-  const live = useRef({ onSelect, onViewport, selKey, streetView, onStreetViewDone });
-  live.current = { onSelect, onViewport, selKey, streetView, onStreetViewDone };
+  const live = useRef({ onSelect, onViewport, selKey, streetView, onStreetViewDone, onAmenity, amenities, heat: heatmap });
+  live.current = { ...live.current, onSelect, onViewport, selKey, streetView, onStreetViewDone, onAmenity, amenities };
+  const amenityData = useRef<any>({ type: "FeatureCollection", features: [] });
+  const heatData = useRef<any>({ type: "FeatureCollection", features: [] });
+  const [center, setCenter] = useState<LatLng>(INDIA_CENTER);
   const svPopup = useRef<maplibregl.Popup | null>(null);
 
   const addLayers = (m: MLMap) => {
@@ -136,6 +154,27 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
       m.addLayer({ id: "area-fill", type: "fill", source: "area", paint: { "fill-color": "#e5383b", "fill-opacity": 0.05 } });
       m.addLayer({ id: "area-line", type: "line", source: "area", layout: { "line-join": "round" },
         paint: { "line-color": "#e5383b", "line-width": ["interpolate", ["linear"], ["zoom"], 6, 1.5, 14, 3], "line-dasharray": [3, 2] } });
+    }
+    if (!m.getSource("heat")) {
+      // Opportunity heatmap: brighter where more internships and jobs are open.
+      m.addSource("heat", { type: "geojson", data: heatData.current });
+      m.addLayer({ id: "heat", type: "heatmap", source: "heat", maxzoom: 15, layout: { visibility: live.current.heat ? "visible" : "none" },
+        paint: {
+          "heatmap-weight": ["interpolate", ["linear"], ["get", "w"], 0, 0.2, 10, 1],
+          "heatmap-intensity": ["interpolate", ["linear"], ["zoom"], 4, 0.8, 12, 2],
+          "heatmap-radius": ["interpolate", ["linear"], ["zoom"], 4, 18, 12, 40],
+          "heatmap-opacity": ["interpolate", ["linear"], ["zoom"], 12, 0.75, 15, 0],
+          "heatmap-color": ["interpolate", ["linear"], ["heatmap-density"], 0, "rgba(23,57,109,0)", 0.2, "#7aa2d9", 0.45, "#f6c26b", 0.7, "#f08a24", 1, "#e5383b"],
+        } });
+    }
+    if (!m.getSource("amenities")) {
+      m.addSource("amenities", { type: "geojson", data: amenityData.current });
+      m.addLayer({ id: "amenities", type: "circle", source: "amenities",
+        paint: { "circle-radius": ["interpolate", ["linear"], ["zoom"], 11, 4, 16, 8], "circle-color": ["get", "color"],
+          "circle-stroke-color": "#fff", "circle-stroke-width": 1.5 } });
+      m.addLayer({ id: "amenity-labels", type: "symbol", source: "amenities", minzoom: 14.5,
+        layout: { "text-field": ["get", "name"], "text-size": 11, "text-offset": [0, 1.1], "text-anchor": "top", "text-optional": true },
+        paint: { "text-color": ["get", "color"], "text-halo-color": "#fff", "text-halo-width": 1.5 } });
     }
     if (!m.getSource("radius")) {
       m.addSource("radius", { type: "geojson", data: circleData.current });
@@ -199,6 +238,15 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
       if (!m.loaded() && /style|Failed to fetch|NetworkError/i.test(String(e?.error?.message || ""))) setStatus("failed");
     });
     m.on("style.load", () => { addMajorRoads(m); addLayers(m); syncMarkers(); });
+    m.on("click", "amenities", (e) => {
+      if (live.current.streetView) return;
+      const id = e.features?.[0]?.properties?.id;
+      const a = live.current.amenities.find((x) => x.id === id);
+      if (a) live.current.onAmenity?.(a);
+    });
+    m.on("mouseenter", "amenities", () => { m.getCanvas().style.cursor = "pointer"; });
+    m.on("mouseleave", "amenities", () => { m.getCanvas().style.cursor = ""; });
+    m.on("moveend", () => { const c = m.getCenter(); setCenter({ lat: c.lat, lng: c.lng }); });
     m.on("click", (e) => {
       if (!live.current.streetView) return;
       const at = { lat: e.lngLat.lat, lng: e.lngLat.lng };
@@ -338,6 +386,25 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
     el.current?.classList.toggle("street-view-mode", streetView);
   }, [streetView]);
 
+  useEffect(() => {
+    amenityData.current = { type: "FeatureCollection", features: amenities.map((a) => ({
+      type: "Feature", geometry: { type: "Point", coordinates: [a.lng, a.lat] },
+      properties: { id: a.id, name: a.name, color: AMENITY_STYLE[a.kind]?.color || "#555" } })) };
+    (map.current?.getSource("amenities") as GeoJSONSource | undefined)?.setData(amenityData.current);
+  }, [amenities]);
+
+  useEffect(() => {
+    heatData.current = { type: "FeatureCollection", features: companies.filter((c) => c.open_count > 0).flatMap((c) => [
+      { type: "Feature", geometry: { type: "Point", coordinates: [c.location.lng, c.location.lat] }, properties: { w: c.open_count } },
+    ]) };
+    (map.current?.getSource("heat") as GeoJSONSource | undefined)?.setData(heatData.current);
+  }, [companies]);
+
+  useEffect(() => {
+    live.current.heat = heatmap;
+    if (map.current?.getLayer("heat")) map.current.setLayoutProperty("heat", "visibility", heatmap ? "visible" : "none");
+  }, [heatmap]);
+
   const following = useRef(false);
   useEffect(() => {
     const m = map.current;
@@ -366,6 +433,13 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
   return (
     <>
       <div ref={el} className="map-canvas" role="region" aria-label="Map of companies" />
+      {status === "ready" && (
+        <button type="button" className="map-coords" title="Map centre: click to copy"
+          onClick={() => { navigator.clipboard?.writeText(`${center.lat.toFixed(5)}, ${center.lng.toFixed(5)}`).catch(() => { /* ignore */ }); }}>
+          <i className="bi bi-crosshair2 me-1" aria-hidden="true" />{center.lat.toFixed(5)}, {center.lng.toFixed(5)}
+          <span className="visually-hidden"> (map centre, click to copy)</span>
+        </button>
+      )}
       {status !== "ready" && (
         <div className="map-loading" role="status" aria-live="polite">
           {status === "failed" ? (

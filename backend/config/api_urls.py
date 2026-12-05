@@ -105,6 +105,7 @@ urlpatterns = [
     path("geo/places/<int:pk>/", places.detail),
     path("geo/states/", places.state_list),
     path("geo/districts/", places.district_list),
+    path("geo/amenities/", places.amenities),
     path("status/data/", places.data_status),
     path("places/<uuid:pk>/", companies.place_detail),
     path("places/<uuid:pk>/claim/", companies.place_claim),
