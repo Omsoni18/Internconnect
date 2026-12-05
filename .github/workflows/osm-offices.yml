@@ -75,7 +75,8 @@ jobs:
           git checkout -b "$BRANCH"
           git commit -m "Update OpenStreetMap offices (data/osm)"
           git push -f origin "$BRANCH"
-          gh pr view "$BRANCH" --json number >/dev/null 2>&1 || \
+          # Reuse an OPEN pull request for this branch; an old merged/closed one doesn't count.
+          [ -n "$(gh pr list --head "$BRANCH" --state open --json number -q '.[0].number')" ] || \
             gh pr create --base main --head "$BRANCH" --title "Update OpenStreetMap offices" \
               --body "Monthly refresh of backend/data/osm from Geofabrik's India extract (OpenStreetMap, ODbL). Tap **Approve workflows to run**, then merge once the checks pass."
           gh pr merge "$BRANCH" --squash --delete-branch --auto || echo "Auto-merge is off: merge the pull request once its checks pass."
