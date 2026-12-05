@@ -18,7 +18,6 @@ class StudentProfile(UUIDModel):
         FEMALE = "female", "Female"
         MALE = "male", "Male"
         OTHER = "other", "Other"
-        UNDISCLOSED = "undisclosed", "Prefer not to say"
 
     class PaidPreference(models.TextChoices):
         ANY = "any", "Paid or unpaid"

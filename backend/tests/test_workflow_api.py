@@ -276,3 +276,15 @@ class WorkflowTests(BaseTestCase):
         self.internship.refresh_from_db()
         self.assertEqual(self.internship.status, "closed")
         self.assertTrue(Interview.objects.count() == 0)
+
+
+class GenderChoicesTests(BaseTestCase):
+    def test_prefer_not_to_say_removed(self):
+        genders = [c["value"] for c in self.client.get(self.url("/meta/")).json()["choices"]["gender"]]
+        self.assertEqual(genders, ["female", "male", "other"])
+        student = self.make_student()
+        self.login(student)
+        r = self.client.patch(self.url("/student/profile/"), {"gender": "undisclosed"}, format="json")
+        self.assertEqual(r.status_code, 400)
+        r = self.client.patch(self.url("/student/profile/"), {"gender": ""}, format="json")
+        self.assertEqual(r.status_code, 200, r.content)
