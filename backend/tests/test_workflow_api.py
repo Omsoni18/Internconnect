@@ -314,3 +314,13 @@ class EducationLevelsTests(BaseTestCase):
         self.post(level="ug", institution="C", degree="B.Com", start_year=2021, is_current=True)
         names = [e["institution"] for e in self.client.get(self.url("/student/educations/")).json()]
         self.assertEqual(names, ["C", "B", "A"])
+class GenderChoicesTests(BaseTestCase):
+    def test_prefer_not_to_say_removed(self):
+        genders = [c["value"] for c in self.client.get(self.url("/meta/")).json()["choices"]["gender"]]
+        self.assertEqual(genders, ["female", "male", "other"])
+        student = self.make_student()
+        self.login(student)
+        r = self.client.patch(self.url("/student/profile/"), {"gender": "undisclosed"}, format="json")
+        self.assertEqual(r.status_code, 400)
+        r = self.client.patch(self.url("/student/profile/"), {"gender": ""}, format="json")
+        self.assertEqual(r.status_code, 200, r.content)
