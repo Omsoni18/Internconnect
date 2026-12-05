@@ -44,6 +44,15 @@ jobs:
           ALLOWED_HOSTS: api.example.com
           SECURE_SSL_REDIRECT: "True"   # production value; the test step above runs with it off
           SECRET_KEY: ${{ github.run_id }}-a-long-random-secret-for-the-deploy-check-only-xyz
+          # Fully configured production shape (placeholders; this step makes no network calls),
+          # so Turnstile and R2 settings are checked too and their "off" warnings don't apply.
+          TURNSTILE_SITE_KEY: ci-placeholder-site-key
+          TURNSTILE_SECRET_KEY: ci-placeholder-secret-key
+          USE_S3: "True"
+          AWS_STORAGE_BUCKET_NAME: internconnect-media
+          AWS_ACCESS_KEY_ID: ci-placeholder
+          AWS_SECRET_ACCESS_KEY: ci-placeholder
+          AWS_S3_ENDPOINT_URL: https://ci-placeholder.r2.cloudflarestorage.com
 
   frontend:
     name: Frontend typecheck + build
