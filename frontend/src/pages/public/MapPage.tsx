@@ -5,6 +5,7 @@ import { AMENITY_STYLE, ExploreMap, type Amenity, type SearchArea } from "../../
 import { addRecent, clearRecent, loadRecent, type RecentSearch } from "../../lib/recent";
 import NavigationPanel, { type NavFix } from "../../components/NavigationPanel";
 import SaveMenu from "../../components/SaveMenu";
+import SuggestEdit from "../../components/SuggestEdit";
 import { addViewed } from "../../lib/recent";
 import { useToast } from "../../components/toast";
 import { ErrorState, LogoBox, Stars } from "../../components/ui";
@@ -203,6 +204,7 @@ function CompanyPanel({ c, origin, onClose, onRoute }: { c: MapCompany; origin: 
       <Link className="btn btn-outline-primary w-100 mt-3" to={`/companies/${c.slug}`}>
         <i className="bi bi-building me-1" />Full profile, all internships &amp; reviews
       </Link>
+      <div className="mt-3"><SuggestEdit about={{ company: c.slug, name: c.name }} /></div>
     </div>
   );
 }
@@ -227,6 +229,7 @@ function PlacePanel({ base, origin, onClose, onRoute }: { base: MapPlace; origin
       </div>
       <ActionBar target={p} onRoute={onRoute} />
       <div className="mb-3"><SaveMenu target={{ kind: "place", label: p.name, lat: p.location.lat, lng: p.location.lng }} /></div>
+      {/^[0-9a-f-]{36}$/.test(p.id) && <div className="mb-3"><SuggestEdit about={{ place: p.id, name: p.name }} /></div>}
       <div className="small d-grid gap-1">
         <div><i className="bi bi-geo-alt me-2 text-muted" />{p.address || p.city_name || "Address not listed"}</div>
         {origin && <div><i className="bi bi-signpost-split me-2 text-muted" />{fmtKm(distanceKm(origin.at, p.location))} {fromText(origin)} (straight line)</div>}
@@ -732,6 +735,7 @@ export default function MapPage() {
                 {!params.hiring && zoom < PLACES_MIN_ZOOM && (
                   <div className="p-3 small text-muted"><i className="bi bi-zoom-in me-1" />Zoom into a city to also see other real offices from OpenStreetMap.</div>
                 )}
+                <div className="p-3 border-top"><SuggestEdit about={null} /></div>
               </div>
             )}
           </div>

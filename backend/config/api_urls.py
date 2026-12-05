@@ -5,6 +5,7 @@ from accounts import api as accounts
 from adminpanel import api as admin_api
 from applications import api as applications
 from companies import api as companies
+from companies import contributions
 from companies import reviews as company_reviews
 from core import geo, places
 from internships import api as internships
@@ -70,6 +71,8 @@ admin_patterns = [
     path("listings/<uuid:pk>/moderate/", admin_api.listing_moderate),
     path("applications/", admin_api.applications),
     path("reports/", admin_api.reports),
+    path("map-contributions/", contributions.admin_contributions),
+    path("map-contributions/<uuid:pk>/decide/", contributions.admin_contribution_decide),
     path("reports/<uuid:pk>/resolve/", admin_api.report_resolve),
     path("audit-logs/", admin_api.audit_logs),
 ]
@@ -116,6 +119,8 @@ urlpatterns = [
     path("geo/states/", places.state_list),
     path("geo/districts/", places.district_list),
     path("geo/amenities/", places.amenities),
+    path("map/contributions/", contributions.contribute),
+    path("map/contributions/mine/", contributions.my_contributions),
     path("status/data/", places.data_status),
     path("places/<uuid:pk>/", companies.place_detail),
     path("places/<uuid:pk>/claim/", companies.place_claim),
@@ -125,6 +130,8 @@ urlpatterns = [
     path("reviews/<uuid:pk>/helpful/", company_reviews.review_helpful),
     path("reviews/<uuid:pk>/report/", company_reviews.review_report),
     path("reviews/<uuid:pk>/response/", company_reviews.review_response),
+    path("reviews/<uuid:pk>/photos/", contributions.review_photo_add),
+    path("reviews/<uuid:pk>/photos/<int:photo_id>/", contributions.review_photo_delete),
     path("companies/<slug:slug>/report/", companies.report_company),
     path("interviews/<uuid:pk>/calendar.ics", interviews.ics),
     path("", include(router.urls)),

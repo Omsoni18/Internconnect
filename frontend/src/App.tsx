@@ -153,6 +153,7 @@ const router = createBrowserRouter([
               { path: "/staff/verifications", element: lazyPage(admin, "AdminVerifications") },
               { path: "/staff/verifications/:id", element: lazyPage(admin, "AdminVerificationDetail") },
               { path: "/staff/claims", element: lazyPage(admin, "AdminClaims") },
+              { path: "/staff/map-suggestions", element: lazyPage(admin, "AdminContributions") },
               { path: "/staff/reviews", element: lazyPage(admin, "AdminReviews") },
               { path: "/staff/companies", element: lazyPage(admin, "AdminCompanies") },
               { path: "/staff/listings", element: lazyPage(admin, "AdminListings") },

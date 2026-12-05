@@ -261,6 +261,7 @@ const SIDEBARS: Record<string, { label?: string; to?: string; icon?: string; tex
     { to: "/staff/users", icon: "people", text: "Users" },
     { to: "/staff/verifications", icon: "patch-check", text: "Verifications" },
     { to: "/staff/claims", icon: "geo-alt", text: "Map claims" },
+    { to: "/staff/map-suggestions", icon: "pin-map", text: "Map suggestions" },
     { to: "/staff/reviews", icon: "star", text: "Reviews" },
     { to: "/staff/companies", icon: "building", text: "Companies" },
     { to: "/staff/listings", icon: "flag", text: "Listings" },
