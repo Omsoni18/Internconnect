@@ -9,44 +9,74 @@ from django.utils.deconstruct import deconstructible
 from PIL import Image, UnidentifiedImageError
 
 RESUME_MIME_TYPES = {
+    # Documents
     "application/pdf": ".pdf",
     "application/msword": ".doc",
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ".docx",
+    "application/vnd.oasis.opendocument.text": ".odt",
+    "text/rtf": ".rtf",
+    "text/plain": ".txt",
+    # Portfolio slides
+    "application/vnd.ms-powerpoint": ".ppt",
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation": ".pptx",
+    "application/vnd.oasis.opendocument.presentation": ".odp",
 }
-DOCUMENT_MIME_TYPES = {**RESUME_MIME_TYPES, "image/jpeg": ".jpg", "image/png": ".png"}
+# Verification documents stay PDF / Word / photo of the certificate.
+DOCUMENT_MIME_TYPES = {
+    "application/pdf": ".pdf",
+    "application/msword": ".doc",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ".docx",
+    "image/jpeg": ".jpg", "image/png": ".png",
+}
 IMAGE_MIME_TYPES = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp"}
+
+# Office files are containers, and libmagic sometimes names only the container. A container type
+# is accepted for the extensions that really use it; its contents still decide the stored type.
+ZIP_CONTAINERS = {"application/zip", "application/octet-stream", "application/x-zip-compressed"}
+OLE_CONTAINERS = {"application/vnd.ms-office", "application/x-ole-storage", "application/CDFV2",
+                  "application/octet-stream"}
+ZIP_EXTENSIONS = {".docx", ".pptx", ".odt", ".odp"}
+OLE_EXTENSIONS = {".doc", ".ppt"}
+RTF_ALIASES = {"application/rtf", "text/richtext"}
 
 
 def _sniff(upload):
     pos = upload.tell() if hasattr(upload, "tell") else 0
     upload.seek(0)
-    head = upload.read(4096)
+    head = upload.read(8192)
     upload.seek(pos)
     return magic.from_buffer(head, mime=True)
 
 
 def _check(upload, allowed, max_size, label):
+    """Validate size, real content type and extension; return the canonical MIME type."""
     if upload.size > max_size:
         raise ValidationError(f"{label} must be smaller than {max_size // (1024 * 1024)} MB.")
+    if not upload.size:
+        raise ValidationError(f"{label} is empty.")
     ext = os.path.splitext(upload.name)[1].lower()
+    ext = ".jpg" if ext == ".jpeg" else ext
+    by_ext = {v: k for k, v in allowed.items()}
     mime = _sniff(upload)
-    # DOCX files are zip containers; libmagic may report application/zip.
-    if mime in ("application/zip", "application/octet-stream") and ext == ".docx":
-        mime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    if mime in RTF_ALIASES:
+        mime = "text/rtf"
+    if ext in by_ext and ((mime in ZIP_CONTAINERS and ext in ZIP_EXTENSIONS)
+                          or (mime in OLE_CONTAINERS and ext in OLE_EXTENSIONS)):
+        mime = by_ext[ext]
     if mime not in allowed:
-        raise ValidationError(f"Unsupported file type ({mime}). Allowed: {', '.join(sorted(set(allowed.values())))}.")
-    allowed_exts = {allowed[mime]} | ({".jpeg"} if allowed[mime] == ".jpg" else set())
-    if ext not in allowed_exts:
+        raise ValidationError(f"Unsupported file type ({mime}). Allowed: "
+                              f"{', '.join(sorted(set(allowed.values())))}.")
+    if ext != allowed[mime]:
         raise ValidationError("File extension does not match its contents.")
     return mime
 
 
 def validate_resume(upload):
-    _check(upload, RESUME_MIME_TYPES, settings.MAX_RESUME_SIZE, "Resume")
+    return _check(upload, RESUME_MIME_TYPES, settings.MAX_RESUME_SIZE, "Resume")
 
 
 def validate_document(upload):
-    _check(upload, DOCUMENT_MIME_TYPES, settings.MAX_DOCUMENT_SIZE, "Document")
+    return _check(upload, DOCUMENT_MIME_TYPES, settings.MAX_DOCUMENT_SIZE, "Document")
 
 
 def validate_image(upload, max_size=None, max_dim=4000):

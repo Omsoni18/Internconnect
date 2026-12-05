@@ -109,12 +109,12 @@ class ResumeViewSet(viewsets.ModelViewSet):
         ser.is_valid(raise_exception=True)
         upload = ser.validated_data["file"]
         try:
-            validate_resume(upload)
+            mime = validate_resume(upload)  # from the file's contents, not the browser's claim
         except DjangoValidationError as exc:
             raise ValidationError({"file": exc.messages})
         make_default = ser.validated_data.get("is_default") or not student.resumes.exists()
         resume = ser.save(student=student, original_filename=upload.name[:255], size=upload.size,
-                          content_type=getattr(upload, "content_type", "") or "application/octet-stream",
+                          content_type=mime,
                           is_default=False)
         if make_default:
             resume.make_default()
