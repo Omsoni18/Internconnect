@@ -4,6 +4,8 @@ Places live in ``core.City`` (curated major cities + the GeoNames gazetteer, see
 ``import_india_places``). Search is a prefix match on an indexed UPPER(name).
 """
 import os
+
+from django.conf import settings
 from django.core.cache import cache
 from django.db.models import Case, F, IntegerField, Value, When
 from django.shortcuts import get_object_or_404
@@ -12,6 +14,7 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 
+from . import turnstile
 from .models import City
 
 KIND_RANK = {City.Kind.CITY: 0, City.Kind.TOWN: 1, City.Kind.LOCALITY: 2, City.Kind.VILLAGE: 3}
@@ -127,6 +130,10 @@ def data_status(request):
         "office_import_now": notes.get("osm-progress"),
         "office_import_last_error": notes.get("osm-last-error"),
         "version": (os.environ.get("RENDER_GIT_COMMIT") or "")[:7] or None,
+        # Which Cloudflare features are on (no secrets, just yes/no and the last bucket check).
+        "turnstile": turnstile.enabled(),
+        "storage": {"backend": "s3" if settings.USE_S3 else "local disk",
+                    "check": notes.get("storage-check")},
     })
     resp["Cache-Control"] = "no-store"
     return resp

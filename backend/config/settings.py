@@ -145,20 +145,37 @@ MEDIA_URL = "/media/"
 MEDIA_ROOT = Path(env("MEDIA_ROOT", default=str(BASE_DIR / "media")))
 PRIVATE_MEDIA_ROOT = Path(env("PRIVATE_MEDIA_ROOT", default=str(BASE_DIR / "private_media")))
 
-# Render/Railway containers have ephemeral disks. In production, store uploads in
-# S3-compatible object storage (AWS S3, Cloudflare R2, Backblaze B2...).
+# Render/Railway containers have ephemeral disks: files saved there vanish on every deploy. In
+# production, store uploads in S3-compatible object storage; Cloudflare R2 is the documented choice
+# (private bucket, see docs/cloudflare.md). The AWS_* values are read even while USE_S3 is off so
+# `manage.py check_storage` can test the bucket before it is switched on.
 USE_S3 = env.bool("USE_S3", default=False)
+AWS_STORAGE_BUCKET_NAME = env("AWS_STORAGE_BUCKET_NAME", default="")
+AWS_ACCESS_KEY_ID = env("AWS_ACCESS_KEY_ID", default="")
+AWS_SECRET_ACCESS_KEY = env("AWS_SECRET_ACCESS_KEY", default="")
+AWS_S3_ENDPOINT_URL = env("AWS_S3_ENDPOINT_URL", default="") or None  # https://<ACCOUNT_ID>.r2.cloudflarestorage.com
+# R2 uses the region name "auto".
+AWS_S3_REGION_NAME = env("AWS_S3_REGION_NAME", default="") or (
+    "auto" if AWS_S3_ENDPOINT_URL and "r2.cloudflarestorage.com" in AWS_S3_ENDPOINT_URL else None)
+AWS_DEFAULT_ACL = None  # R2 has no ACLs; the bucket stays private
+AWS_QUERYSTRING_AUTH = True  # public images get short-lived signed URLs; private files get none at all
+AWS_QUERYSTRING_EXPIRE = env.int("AWS_QUERYSTRING_EXPIRE", default=3600)
+AWS_S3_FILE_OVERWRITE = False
+AWS_S3_SIGNATURE_VERSION = "s3v4"
+AWS_S3_MAX_MEMORY_SIZE = 2 * 1024 * 1024
 if USE_S3:
-    AWS_STORAGE_BUCKET_NAME = env("AWS_STORAGE_BUCKET_NAME")
-    AWS_ACCESS_KEY_ID = env("AWS_ACCESS_KEY_ID")
-    AWS_SECRET_ACCESS_KEY = env("AWS_SECRET_ACCESS_KEY")
-    AWS_S3_REGION_NAME = env("AWS_S3_REGION_NAME", default=None)
-    AWS_S3_ENDPOINT_URL = env("AWS_S3_ENDPOINT_URL", default=None)  # e.g. Cloudflare R2 endpoint
-    AWS_DEFAULT_ACL = None  # bucket stays private; files are served via signed URLs
-    AWS_QUERYSTRING_AUTH = True
-    AWS_QUERYSTRING_EXPIRE = 3600
-    AWS_S3_FILE_OVERWRITE = False
-    AWS_S3_SIGNATURE_VERSION = "s3v4"
+    _missing = [k for k in ("AWS_STORAGE_BUCKET_NAME", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY")
+                if not globals()[k]]
+    if _missing:
+        from django.core.exceptions import ImproperlyConfigured
+        raise ImproperlyConfigured(f"USE_S3=True but {', '.join(_missing)} is not set. Set it in the "
+                                   "Render environment, or set USE_S3=False until the bucket is ready.")
+    from botocore.config import Config as _BotoConfig
+    # Only send checksums when the API requires them: keeps uploads compatible with every
+    # S3-compatible service, including R2.
+    AWS_S3_CLIENT_CONFIG = _BotoConfig(signature_version="s3v4", request_checksum_calculation="when_required",
+                                       response_checksum_validation="when_required",
+                                       connect_timeout=5, read_timeout=30, retries={"max_attempts": 3})
     DEFAULT_STORAGE = {"BACKEND": "storages.backends.s3.S3Storage", "OPTIONS": {"location": "public"}}
 else:
     DEFAULT_STORAGE = {"BACKEND": "django.core.files.storage.FileSystemStorage"}
@@ -262,6 +279,9 @@ OVERPASS_URL = env("OVERPASS_URL", default="https://overpass.private.coffee/api/
 TURNSTILE_SITE_KEY = env("TURNSTILE_SITE_KEY", default="")
 TURNSTILE_SECRET_KEY = env("TURNSTILE_SECRET_KEY", default="")
 TURNSTILE_LOGIN_AFTER_FAILURES = env.int("TURNSTILE_LOGIN_AFTER_FAILURES", default=2)
+# Extra hostnames a Turnstile token may come from (the FRONTEND_ORIGINS hosts are always allowed),
+# e.g. a Vercel preview URL you test on. Must also be listed in the widget's Cloudflare settings.
+TURNSTILE_ALLOWED_HOSTNAMES = env.list("TURNSTILE_ALLOWED_HOSTNAMES", default=[])
 GEOCODER_URL = env("GEOCODER_URL", default="https://photon.komoot.io/api/")
 REVERSE_GEOCODER_URL = env("REVERSE_GEOCODER_URL", default="https://photon.komoot.io/reverse")
 # "lat,lng" that search results lean toward when the user hasn't shared a location (Gujarat).

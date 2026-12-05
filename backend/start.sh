@@ -21,6 +21,10 @@ if [ -n "$IMPORT_OSM_CITIES" ]; then
   # the "OSM offices" GitHub Action into data/osm/ and imported from there (no network needed).
   if [ -f data/osm/manifest.json ]; then OSM_ARGS="$OSM_ARGS --from-dir data/osm"; fi
 fi
+# Cloudflare R2: once the AWS_* values are set, test the bucket (result on /api/v1/status/data/).
+if [ -n "$AWS_ACCESS_KEY_ID" ]; then
+  (python manage.py check_storage 2>&1 | sed 's/^/[storage-check] /') &
+fi
 # One background job, one step at a time, so the free 512 MB instance isn't overloaded.
 (
   sh -c "$GAZETTEER" 2>&1 | sed 's/^/[india-places] /'

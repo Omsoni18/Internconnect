@@ -21,8 +21,9 @@ Render and Railway both create it for you (below). With any other provider, copy
 ### File storage (S3 or Cloudflare R2)
 1. Create a bucket, for example `internconnect-uploads`. Keep **Block all public access ON**.
 2. Create an access key limited to that bucket (`s3:GetObject`, `s3:PutObject`, `s3:DeleteObject`, `s3:ListBucket`).
-3. Set `USE_S3=True`, `AWS_STORAGE_BUCKET_NAME`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `AWS_S3_REGION_NAME` (for example `ap-south-1`).
+3. Set `AWS_STORAGE_BUCKET_NAME`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `AWS_S3_REGION_NAME` (for example `ap-south-1`).
    For **R2**, also set `AWS_S3_ENDPOINT_URL=https://<account-id>.r2.cloudflarestorage.com` and `AWS_S3_REGION_NAME=auto`.
+   Deploy with `USE_S3=False` first: the server tests the bucket on boot (`manage.py check_storage`) and shows the result under `"storage"` on `/api/v1/status/data/`. Set `USE_S3=True` once it says `OK`. Step by step for R2: [cloudflare.md §5](cloudflare.md#5-r2-file-storage-private-bucket-works-without-a-custom-domain).
 
 ### Email (SMTP)
 Any SMTP provider works (SendGrid, Amazon SES, Postmark, Zoho, …). Set `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD` and `DEFAULT_FROM_EMAIL`, and configure SPF and DKIM for the sending domain. Verification, password-reset and notification emails link to `FRONTEND_URL`.
@@ -102,8 +103,8 @@ If you don't want Vercel to proxy the API, set `VITE_API_URL=https://<api-host>`
 | `DEBUG` | `False` | |
 | `DATABASE_URL` | `postgres://…` | Injected by Render/Railway |
 | `ALLOWED_HOSTS` | `.onrender.com` | Platform hostname is added automatically |
-| `FRONTEND_URL` | `https://internconnect.vercel.app` | Used in email links |
-| `FRONTEND_ORIGINS` | `https://internconnect.vercel.app,https://internconnect.in` | CORS, CSRF and Origin checks |
+| `FRONTEND_URL` | `https://internconnect-go.vercel.app` | Used in email links |
+| `FRONTEND_ORIGINS` | `https://internconnect-go.vercel.app` (comma-separate more, e.g. a custom domain) | CORS, CSRF and Origin checks; also the hostnames Turnstile tokens may come from |
 | `NUM_PROXIES` | `2` | Vercel plus the platform edge; gives correct client IPs for rate limits and audit logs |
 | `EMAIL_*`, `DEFAULT_FROM_EMAIL` | | SMTP |
 | `USE_S3`, `AWS_*` | | Upload storage |
@@ -116,7 +117,7 @@ If you don't want Vercel to proxy the API, set `VITE_API_URL=https://<api-host>`
 - *Search, reverse geocoding and routes:* Photon and FOSSGIS OSRM through the API (`/api/v1/geo/search|reverse|route/`), cached and rate-limited by `THROTTLE_GEO`. Set `GEOCODER_URL`, `REVERSE_GEOCODER_URL` and `ROUTER_URL` to your own servers before real traffic.
 - *Real offices:* `IMPORT_OSM_CITIES=all` on the first boot (free plan) or `python manage.py import_osm_places --all-cities` imports OpenStreetMap offices (ODbL) shown as "Not on InternConnect yet".
 
-**Security add-ons:** Cloudflare Turnstile (`TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY`), WAF rules and R2 storage are covered in [cloudflare.md](cloudflare.md).
+**Security add-ons:** Cloudflare Turnstile (`TURNSTILE_SITE_KEY` + `TURNSTILE_SECRET_KEY`, both or neither) and R2 storage work on the current `.vercel.app` / `.onrender.com` addresses; WAF, DNS and cache rules need a custom domain. All are covered in [cloudflare.md](cloudflare.md). `GET /api/v1/status/data/` shows whether Turnstile is on and which storage is in use.
 
 **Frontend:** see `frontend/.env.example`. Nothing is required in proxy mode. `VITE_API_URL` is only used for direct mode. Only `VITE_*` variables reach the browser, so never put secrets there.
 
