@@ -276,3 +276,41 @@ class WorkflowTests(BaseTestCase):
         self.internship.refresh_from_db()
         self.assertEqual(self.internship.status, "closed")
         self.assertTrue(Interview.objects.count() == 0)
+
+
+class EducationLevelsTests(BaseTestCase):
+    def setUp(self):
+        super().setUp()
+        self.login(self.make_student())
+
+    def post(self, **body):
+        return self.client.post(self.url("/student/educations/"), body, format="json")
+
+    def test_school_needs_only_year_of_passing_and_result(self):
+        r = self.post(level="ssc", institution="St. Xavier's High School", end_year=2019, grade="91%")
+        self.assertEqual(r.status_code, 201, r.content)
+        d = r.json()
+        self.assertEqual((d["degree"], d["start_year"], d["end_year"], d["grade"], d["is_current"]),
+                         ("", None, 2019, "91%", False))
+        # a start year sent for 10th/12th is ignored; the year of passing is required
+        r = self.post(level="hsc", institution="Navrachana School", degree="Science (PCM)", start_year=2019, end_year=2021)
+        self.assertEqual((r.status_code, r.json()["start_year"]), (201, None))
+        r = self.post(level="hsc", institution="Navrachana School")
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("end_year", r.json())
+
+    def test_degree_levels_still_need_degree_and_start_year(self):
+        r = self.post(level="ug", institution="MSU Baroda", end_year=2026)
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(set(r.json()) & {"degree", "start_year"}, {"degree", "start_year"})
+        r = self.post(level="ug", institution="MSU Baroda", degree="B.Com", start_year=2023, end_year=2022)
+        self.assertEqual((r.status_code, list(r.json())), (400, ["end_year"]))
+        r = self.post(level="ug", institution="MSU Baroda", degree="B.Com", start_year=2023, is_current=True, grade="8.4 CGPA")
+        self.assertEqual(r.status_code, 201, r.content)
+
+    def test_order_current_first_then_latest_passing(self):
+        self.post(level="ssc", institution="A", end_year=2019)
+        self.post(level="hsc", institution="B", end_year=2021)
+        self.post(level="ug", institution="C", degree="B.Com", start_year=2021, is_current=True)
+        names = [e["institution"] for e in self.client.get(self.url("/student/educations/")).json()]
+        self.assertEqual(names, ["C", "B", "A"])

@@ -18,10 +18,27 @@ class EducationSerializer(serializers.ModelSerializer):
                   "grade", "is_current"]
 
     def validate(self, attrs):
-        s = attrs.get("start_year", getattr(self.instance, "start_year", None))
-        e = attrs.get("end_year", getattr(self.instance, "end_year", None))
-        if s and e and e < s:
-            raise serializers.ValidationError({"end_year": "End year must be after start year."})
+        def value(name):
+            return attrs[name] if name in attrs else getattr(self.instance, name, None)
+
+        level = value("level")
+        errors = {}
+        if level in Education.SCHOOL_LEVELS:
+            # 10th / 12th: only the year of passing; degree is optional.
+            attrs["start_year"] = None
+            attrs["is_current"] = False
+            if not value("end_year"):
+                errors["end_year"] = "Enter the year of passing."
+        else:
+            if not value("degree"):
+                errors["degree"] = "Enter your degree, e.g. B.Com or B.Tech."
+            if not value("start_year"):
+                errors["start_year"] = "Enter the start year."
+            s, e = value("start_year"), value("end_year")
+            if s and e and e < s:
+                errors["end_year"] = "End year must be after start year."
+        if errors:
+            raise serializers.ValidationError(errors)
         return attrs
 
 

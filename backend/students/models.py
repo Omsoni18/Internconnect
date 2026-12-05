@@ -93,26 +93,34 @@ class Education(TimeStampedModel):
     student = models.ForeignKey(StudentProfile, on_delete=models.CASCADE, related_name="educations")
     level = models.CharField(max_length=10, choices=Level.choices)
     institution = models.CharField(max_length=200)
-    degree = models.CharField(max_length=120, help_text="e.g. B.Tech, B.Com, MBA, B.Pharm, LLB")
+    degree = models.CharField(max_length=120, blank=True,
+                              help_text="e.g. B.Tech, B.Com, MBA, B.Pharm, LLB (optional for 10th / 12th)")
     field_of_study = models.CharField(max_length=120, blank=True)
-    start_year = models.PositiveSmallIntegerField(validators=[MinValueValidator(1970), MaxValueValidator(2100)])
+    # 10th / 12th only record the year of passing (end_year); start_year is left empty for them.
+    start_year = models.PositiveSmallIntegerField(
+        null=True, blank=True, validators=[MinValueValidator(1970), MaxValueValidator(2100)])
     end_year = models.PositiveSmallIntegerField(
-        null=True, blank=True, validators=[MinValueValidator(1970), MaxValueValidator(2100)], help_text="Expected or actual"
+        null=True, blank=True, validators=[MinValueValidator(1970), MaxValueValidator(2100)],
+        help_text="Year of passing (expected or actual)"
     )
-    grade = models.CharField(max_length=30, blank=True, help_text="CGPA or percentage")
+    grade = models.CharField("result", max_length=30, blank=True, help_text="Result: percentage, CGPA or grade")
     is_current = models.BooleanField(default=False)
 
+    SCHOOL_LEVELS = ("ssc", "hsc")
+
     class Meta:
-        ordering = ["-start_year"]
+        # Current studies first, then most recent year of passing.
+        ordering = [models.F("end_year").desc(nulls_first=True), models.F("start_year").desc(nulls_last=True)]
         constraints = [
             models.CheckConstraint(
-                condition=models.Q(end_year__isnull=True) | models.Q(end_year__gte=models.F("start_year")),
+                condition=models.Q(end_year__isnull=True) | models.Q(start_year__isnull=True)
+                | models.Q(end_year__gte=models.F("start_year")),
                 name="education_years_valid",
             )
         ]
 
     def __str__(self):
-        return f"{self.degree} - {self.institution}"
+        return f"{self.degree or self.get_level_display()} - {self.institution}"
 
 
 class Certification(TimeStampedModel):
