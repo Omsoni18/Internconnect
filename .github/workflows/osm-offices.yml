@@ -12,6 +12,8 @@ on:
 
 permissions:
   contents: write
+  pull-requests: write
+  actions: write
 
 concurrency: osm-offices
 
@@ -51,12 +53,26 @@ jobs:
         run: |
           python manage.py migrate --noinput   # loads the reference city list
           python manage.py import_osm_places --all-cities --dump-dir data/osm --from-geojsonseq /tmp/employers.geojsonseq
-      - name: Commit the files
+      # main is protected (tests must pass), so the data goes in through a pull request: push a
+      # branch, open the PR, run CI on it (PRs opened by this bot don't start CI on their own),
+      # and merge once the tests pass.
+      - name: Open a pull request with the new data and merge it when tests pass
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: osm-data-update
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add backend/data/osm
           if git diff --cached --quiet; then echo "No changes"; exit 0; fi
+          git checkout -b "$BRANCH"
           git commit -m "Update OpenStreetMap offices (data/osm)"
-          git pull --rebase origin main
-          git push origin HEAD:main
+          git push -f origin "$BRANCH"
+          gh pr view "$BRANCH" --json number >/dev/null 2>&1 || \
+            gh pr create --base main --head "$BRANCH" --title "Update OpenStreetMap offices" \
+              --body "Monthly refresh of backend/data/osm from Geofabrik's India extract (OpenStreetMap, ODbL)."
+          gh workflow run ci.yml --ref "$BRANCH"
+          sleep 20
+          run=$(gh run list -w ci.yml -b "$BRANCH" -e workflow_dispatch -L 1 --json databaseId -q '.[0].databaseId')
+          gh run watch "$run" --exit-status
+          gh pr merge "$BRANCH" --squash --delete-branch
