@@ -84,6 +84,7 @@ const router = createBrowserRouter([
       { path: "/internships/:id/:slug?", element: <InternshipDetail /> },
       { path: "/companies/:slug", element: <CompanyPublic /> },
       { path: "/map", element: lazyPage(() => import("./pages/public/MapPage"), "default") },
+      { path: "/lists/:token", element: lazyPage(() => import("./pages/student/SavedPlaces"), "SharedList") },
       { path: "/about", element: <About /> },
       { path: "/privacy", element: <Privacy /> },
       { path: "/terms", element: <Terms /> },

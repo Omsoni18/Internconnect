@@ -4,6 +4,8 @@ import { Link } from "react-router-dom";
 import { AMENITY_STYLE, ExploreMap, type Amenity, type SearchArea } from "../../components/MapView";
 import { addRecent, clearRecent, loadRecent, type RecentSearch } from "../../lib/recent";
 import NavigationPanel, { type NavFix } from "../../components/NavigationPanel";
+import SaveMenu from "../../components/SaveMenu";
+import { addViewed } from "../../lib/recent";
 import { useToast } from "../../components/toast";
 import { ErrorState, LogoBox, Stars } from "../../components/ui";
 import { api, mediaUrl } from "../../lib/api";
@@ -154,6 +156,7 @@ function ActionBar({ target, onRoute, share }: { target: Target; onRoute: () => 
 }
 
 function CompanyPanel({ c, origin, onClose, onRoute }: { c: MapCompany; origin: Origin | null; onClose: () => void; onRoute: () => void }) {
+  useEffect(() => { addViewed({ name: c.name, label: c.city_name || "", lat: c.location.lat, lng: c.location.lng, type: "company", slug: c.slug }); }, [c.slug]); // eslint-disable-line react-hooks/exhaustive-deps
   const [tab, setTab] = useState<"internship" | "job">(c.internships_count || !c.jobs_count ? "internship" : "job");
   const rows = c.internships.filter((i) => i.kind === tab);
   const total = tab === "job" ? c.jobs_count : c.internships_count;
@@ -169,6 +172,7 @@ function CompanyPanel({ c, origin, onClose, onRoute }: { c: MapCompany; origin: 
         <button type="button" className="btn btn-ghost btn-icon" onClick={onClose} aria-label="Close"><i className="bi bi-x-lg" /></button>
       </div>
       <ActionBar target={c} onRoute={onRoute} share={`/map?company=${c.slug}`} />
+      <div className="mb-3"><SaveMenu target={{ kind: "company", company: c.slug, label: c.name }} /></div>
       {c.photos.length > 0 && (
         <div className="map-photos" aria-label="Photos">{c.photos.map((u, i) => <img key={i} src={mediaUrl(u)} alt="" loading="lazy" />)}</div>
       )}
@@ -222,6 +226,7 @@ function PlacePanel({ base, origin, onClose, onRoute }: { base: MapPlace; origin
         <button type="button" className="btn btn-ghost btn-icon" onClick={onClose} aria-label="Close"><i className="bi bi-x-lg" /></button>
       </div>
       <ActionBar target={p} onRoute={onRoute} />
+      <div className="mb-3"><SaveMenu target={{ kind: "place", label: p.name, lat: p.location.lat, lng: p.location.lng }} /></div>
       <div className="small d-grid gap-1">
         <div><i className="bi bi-geo-alt me-2 text-muted" />{p.address || p.city_name || "Address not listed"}</div>
         {origin && <div><i className="bi bi-signpost-split me-2 text-muted" />{fmtKm(distanceKm(origin.at, p.location))} {fromText(origin)} (straight line)</div>}
@@ -273,6 +278,7 @@ function RoutePanel({ target, me, setMe, onClose, onRoute, onFix, start, onShare
   onShareState: (origin: LatLng | null, mode: TravelMode) => void;
 }) {
   const toast = useToast();
+  const { user } = useAuth();
   const [mode, setMode] = useState<TravelMode>(start?.mode || "car");
   const [pick, setPick] = useState(0);
   const [navigating, setNavigating] = useState(false);
@@ -397,6 +403,19 @@ function RoutePanel({ target, me, setMe, onClose, onRoute, onFix, start, onShare
                 } catch { /* cancelled */ }
               }}><i className="bi bi-share me-1" />Share route</button>
             </div>
+            {user?.role === "student" && origin && (
+              <button type="button" className="btn btn-outline-primary btn-sm" onClick={async () => {
+                try {
+                  await api("/student/routes/", { body: {
+                    name: `${origin.label === "Your location" ? "My location" : origin.label} → ${target.name}`.slice(0, 80),
+                    from_label: origin.label, from_lat: origin.at.lat.toFixed(6), from_lng: origin.at.lng.toFixed(6),
+                    to_label: target.name, to_lat: target.location.lat.toFixed(6), to_lng: target.location.lng.toFixed(6), mode,
+                    target: new URLSearchParams(window.location.search).get("company") ? `company=${new URLSearchParams(window.location.search).get("company")}` : "",
+                  } });
+                  toast("Route saved. Find it under Saved → Routes.");
+                } catch (e: any) { toast(e.message, "danger"); }
+              }}><i className="bi bi-bookmark-star me-1" />Save route</button>
+            )}
           </div>
           <ol className="route-steps">
             {chosen.steps.map((s, i) => (
@@ -453,6 +472,16 @@ export default function MapPage() {
   const [area, setArea] = useState<SearchArea | null>(null);
   const [streetView, setStreetView] = useState(false);
   const [heatmap, setHeatmap] = useState(false);
+  // A student's saved Home / College, as one-tap starting points.
+  const auth = useAuth();
+  const [myPlaces, setMyPlaces] = useState<{ label: string; icon: string; at: LatLng }[]>([]);
+  useEffect(() => {
+    if (auth.user?.role !== "student") { setMyPlaces([]); return; }
+    api<any>("/student/profile/").then((p) => setMyPlaces([
+      ...(p.home_lat ? [{ label: p.home_label || "Home", icon: "house-door", at: { lat: Number(p.home_lat), lng: Number(p.home_lng) } }] : []),
+      ...(p.college_lat ? [{ label: p.college_label || "College", icon: "mortarboard", at: { lat: Number(p.college_lat), lng: Number(p.college_lng) } }] : []),
+    ])).catch(() => setMyPlaces([]));
+  }, [auth.user?.role]);
   const [recent, setRecent] = useState<RecentSearch[]>(loadRecent);
   const remember = (r: RecentSearch) => setRecent((cur) => addRecent(cur, r));
   // Nearby useful places (OpenStreetMap), loaded for the map view when zoomed in.
@@ -647,6 +676,12 @@ export default function MapPage() {
             <button type="button" className={`btn btn-sm ${origin?.label === "you" ? "btn-primary" : "btn-outline-primary"}`} onClick={nearMe} disabled={locating}>
               {locating ? <span className="spinner-border spinner-border-sm me-1" /> : <i className="bi bi-crosshair me-1" />}Near me
             </button>
+            {myPlaces.map((p) => (
+              <button key={p.icon} type="button" className={`btn btn-sm ${origin?.label === p.label ? "btn-primary" : "btn-outline-primary"}`}
+                onClick={() => { setOrigin({ label: p.label, at: p.at }); setArea(null); }} title={`Distances from ${p.label}`}>
+                <i className={`bi bi-${p.icon} me-1`} />{p.icon === "house-door" ? "Home" : "College"}
+              </button>
+            ))}
           </div>
           <PlaceField label="Search around any city, town or village" hideLabel withMapResults clearable={false} className="mt-2 mb-0 place-field-sm"
             value={otherPlace} placeholder={origin && origin.label !== "you" ? `Around ${origin.label}` : "Search around any city, town or village…"}

@@ -11,6 +11,7 @@ from internships import api as internships
 from interviews import api as interviews
 from notifications import api as notifications
 from students import api as students
+from students import saved_places
 
 router = DefaultRouter(trailing_slash=True)
 router.include_root_view = False
@@ -84,6 +85,15 @@ urlpatterns = [
     path("student/profile/photo/", students.profile_photo),
     path("student/dashboard/", students.dashboard),
     path("student/saved/", students.saved),
+    path("student/favourites/", saved_places.favourites),
+    path("student/favourites/<slug:slug>/", saved_places.favourite_detail),
+    path("student/lists/", saved_places.lists),
+    path("student/lists/<uuid:pk>/", saved_places.list_detail),
+    path("student/lists/<uuid:pk>/items/", saved_places.list_items),
+    path("student/lists/<uuid:pk>/items/<int:item_id>/", saved_places.list_item_detail),
+    path("lists/shared/<str:token>/", saved_places.shared_list),
+    path("student/routes/", saved_places.routes),
+    path("student/routes/<int:pk>/", saved_places.route_detail),
     path("resumes/<uuid:pk>/download/", students.resume_download),
     path("company/profile/", companies.profile),
     path("company/profile/logo/", companies.logo),

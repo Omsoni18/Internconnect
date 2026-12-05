@@ -1,3 +1,4 @@
+import { FavouriteCompanies, SavedLists, SavedRoutes } from "./SavedPlaces";
 import PlaceField from "../../components/PlaceField";
 import { useEffect, useRef, useState, Fragment } from "react";
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-router-dom";
@@ -66,7 +67,52 @@ export function Preferences() {
           <SubmitButton busy={f.busy}>Save preferences</SubmitButton>
         </div>
       </form>
+      <MyPlaces />
     </>
+  );
+}
+
+/** Home and college: quick starting points for distances and directions on the map. Visible only to you. */
+function MyPlaces() {
+  const toast = useToast();
+  const { data, reload } = useApi<any>("/student/profile/");
+  if (!data) return null;
+  const save = async (place: "home" | "college", p: { name: string; lat: number; lng: number } | null) => {
+    try {
+      await api("/student/profile/", { method: "PATCH", body: p
+        ? { [`${place}_label`]: p.name, [`${place}_lat`]: p.lat.toFixed(6), [`${place}_lng`]: p.lng.toFixed(6) }
+        : { [`${place}_lat`]: null, [`${place}_lng`]: null } });
+      toast(p ? `${place === "home" ? "Home" : "College"} saved.` : "Removed.");
+      reload();
+    } catch (e: any) { toast(e.message, "danger"); }
+  };
+  return (
+    <div className="card mt-4">
+      <div className="card-header">My places</div>
+      <div className="card-body">
+        <p className="small text-muted">Used as one-tap starting points on the map. Only you can see them.</p>
+        <div className="row gx-3">
+          {(["home", "college"] as const).map((k) => (
+            <div className="col-md-6" key={k}>
+              {data[`${k}_lat`] ? (
+                <div className="mb-3">
+                  <div className="form-label">{k === "home" ? "Home area" : "College"}</div>
+                  <div className="d-flex align-items-center gap-2">
+                    <i className={`bi bi-${k === "home" ? "house-door" : "mortarboard"} text-muted`} />
+                    <span className="flex-grow-1">{data[`${k}_label`] || "Saved place"}</span>
+                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => save(k, null)}>Remove</button>
+                  </div>
+                </div>
+              ) : (
+                <PlaceField label={k === "home" ? "Home area" : "College"} withMapResults value=""
+                  placeholder={k === "home" ? "e.g. Alkapuri, Vadodara" : "e.g. MSU Baroda"}
+                  onChange={(_id, p) => { if (p) save(k, { name: p.name, lat: p.lat, lng: p.lng }); }} />
+              )}
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -156,14 +202,29 @@ export function Resumes() {
 // ------------------------------------------------------------------ saved
 
 export function Saved() {
-  useDocumentTitle("Saved internships");
+  const [query, update] = useQueryState();
+  const tab = ["companies", "lists", "routes"].includes(query.tab) ? query.tab : "opportunities";
+  useDocumentTitle("Saved");
+  return (
+    <>
+      <h1 className="h3 mb-3">Saved</h1>
+      <div className="kind-switch mb-3 flex-wrap" role="tablist" aria-label="Saved items">
+        {[["opportunities", "Internships & jobs"], ["companies", "Companies"], ["lists", "Lists"], ["routes", "Routes"]].map(([k, l]) => (
+          <button key={k} type="button" role="tab" aria-selected={tab === k} className={tab === k ? "active" : ""} onClick={() => update({ tab: k === "opportunities" ? "" : k, kind: "", page: "" })}>{l}</button>
+        ))}
+      </div>
+      {tab === "companies" ? <FavouriteCompanies /> : tab === "lists" ? <SavedLists /> : tab === "routes" ? <SavedRoutes /> : <SavedOpportunities />}
+    </>
+  );
+}
+
+function SavedOpportunities() {
   const [query, update] = useQueryState();
   const { data, reload } = useApi<Paginated<any>>("/student/saved/", { page: query.page, kind: query.kind });
   if (!data) return <Loading />;
   return (
     <>
-      <h1 className="h3 mb-3">Saved internships &amp; jobs</h1>
-      <div className="kind-switch mb-3" role="tablist">
+      <div className="kind-switch mb-3" role="tablist" aria-label="Kind">
         {[["", "All"], ["internship", "Internships"], ["job", "Jobs"]].map(([k, l]) => (
           <button key={k} type="button" role="tab" aria-selected={(query.kind || "") === k} className={(query.kind || "") === k ? "active" : ""} onClick={() => update({ kind: k })}>{l}</button>
         ))}
