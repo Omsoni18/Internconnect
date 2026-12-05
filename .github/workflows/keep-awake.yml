@@ -23,4 +23,5 @@ jobs:
           done
           echo "API did not answer with 200" && exit 1
       - name: Check the website
-        run: curl -s -o /dev/null -w "website: HTTP %{http_code}\n" -m 30 https://internconnect-go.vercel.app/
+        run: |
+          curl -s -o /dev/null -w "website: HTTP %{http_code}\n" -m 30 https://internconnect-go.vercel.app/
