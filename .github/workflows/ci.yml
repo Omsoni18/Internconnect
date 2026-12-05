@@ -4,7 +4,6 @@ on:
   push:
     branches: [main]
   pull_request:
-  workflow_dispatch:   # lets the OSM data job run the tests on its own pull request
 
 jobs:
   backend:
