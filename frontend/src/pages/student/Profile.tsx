@@ -7,24 +7,34 @@ import { api } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
 import { fmtDate } from "../../lib/format";
 import { useApi, useDocumentTitle, useForm } from "../../lib/hooks";
+import { educationMeta, educationTitle, isSchool } from "../../lib/education";
 import { useMeta } from "../../lib/meta";
 
-type FieldDef = { name: string; label: string; type?: "text" | "date" | "number" | "url" | "textarea" | "check" | "select"; required?: boolean; col?: string; options?: string };
+type Values = Record<string, any>;
+type FieldDef = {
+  name: string; label: string | ((v: Values) => string); type?: "text" | "date" | "number" | "url" | "textarea" | "check" | "select";
+  required?: boolean | ((v: Values) => boolean); col?: string; options?: string;
+  show?: (v: Values) => boolean; help?: string;
+};
+const labelOf = (fd: FieldDef, v: Values) => (typeof fd.label === "function" ? fd.label(v) : fd.label);
+const requiredOf = (fd: FieldDef, v: Values) => (typeof fd.required === "function" ? fd.required(v) : !!fd.required);
+const shown = (fd: FieldDef, v: Values) => !fd.show || fd.show(v);
+const school = (v: Values) => isSchool(v.level);
 
 const SECTIONS: { key: string; label: string; endpoint: string; fields: FieldDef[]; render: (x: any) => ReactElement }[] = [
   {
     key: "education", label: "Education", endpoint: "/student/educations/",
     fields: [
       { name: "level", label: "Level", type: "select", options: "education_level", required: true, col: "col-md-4" },
-      { name: "institution", label: "Institution", required: true, col: "col-md-8" },
-      { name: "degree", label: "Degree", required: true, col: "col-md-6" },
-      { name: "field_of_study", label: "Field of study", col: "col-md-6" },
-      { name: "start_year", label: "Start year", type: "number", required: true, col: "col-md-4" },
-      { name: "end_year", label: "End year (expected)", type: "number", col: "col-md-4" },
-      { name: "grade", label: "CGPA / %", col: "col-md-4" },
-      { name: "is_current", label: "I'm currently studying here", type: "check", col: "col-12" },
+      { name: "institution", label: (v) => (school(v) ? "School" : "Institution"), required: true, col: "col-md-8" },
+      { name: "degree", label: (v) => (school(v) ? "Degree / stream (optional)" : "Degree"), required: (v) => !school(v), col: "col-md-6" },
+      { name: "field_of_study", label: "Field of study", col: "col-md-6", show: (v) => !school(v) },
+      { name: "start_year", label: "Start year", type: "number", required: true, col: "col-md-4", show: (v) => !school(v) },
+      { name: "end_year", label: (v) => (school(v) ? "Year of passing" : "End year (expected)"), type: "number", required: school, col: "col-md-4" },
+      { name: "grade", label: "Result", col: "col-md-4", help: "e.g. 85%, 8.6 CGPA or A1" },
+      { name: "is_current", label: "I'm currently studying here", type: "check", col: "col-12", show: (v) => !school(v) },
     ],
-    render: (e) => (<><div className="fw-semibold">{e.degree}{e.field_of_study && ` · ${e.field_of_study}`}</div><div className="small text-muted">{e.institution} · {e.start_year}–{e.is_current ? "Present" : e.end_year || ""}{e.grade && ` · ${e.grade}`}</div></>),
+    render: (e) => (<><div className="fw-semibold">{educationTitle(e)}</div><div className="small text-muted">{educationMeta(e)}</div></>),
   },
   {
     key: "experience", label: "Experience", endpoint: "/student/experiences/",
@@ -78,6 +88,7 @@ function SectionCard({ s }: { s: (typeof SECTIONS)[number] }) {
   const save = async () => {
     const body: Record<string, any> = {};
     for (const fd of s.fields) {
+      if (!shown(fd, f.values)) continue;  // hidden fields (e.g. start year for 10th) aren't sent
       const v = f.values[fd.name];
       body[fd.name] = v === "" ? (fd.type === "date" || fd.type === "number" ? null : "") : fd.type === "number" ? Number(v) : v;
     }
@@ -96,19 +107,23 @@ function SectionCard({ s }: { s: (typeof SECTIONS)[number] }) {
         <form className="card-body border-bottom bg-light" noValidate onSubmit={async (e) => { e.preventDefault(); try { await save(); } catch { /* inline */ } }}>
           <FormError text={f.formError} />
           <div className="row gx-3">
-            {s.fields.map((fd) => (
-              <div className={fd.col || "col-12"} key={fd.name}>
-                {fd.type === "textarea" ? (
-                  <TextArea label={fd.label} value={f.values[fd.name]} onChange={(v) => f.set(fd.name, v)} error={f.errors[fd.name]} required={fd.required} rows={3} />
-                ) : fd.type === "check" ? (
-                  <CheckField label={fd.label} checked={!!f.values[fd.name]} onChange={(v) => f.set(fd.name, v)} />
-                ) : fd.type === "select" ? (
-                  <SelectField label={fd.label} value={f.values[fd.name]} onChange={(v) => f.set(fd.name, v)} options={meta?.choices[fd.options!] || []} empty="Choose…" error={f.errors[fd.name]} required={fd.required} />
-                ) : (
-                  <TextField label={fd.label} type={fd.type || "text"} value={f.values[fd.name]} onChange={(v) => f.set(fd.name, v)} error={f.errors[fd.name]} required={fd.required} />
-                )}
-              </div>
-            ))}
+            {s.fields.filter((fd) => shown(fd, f.values)).map((fd) => {
+              const label = labelOf(fd, f.values);
+              const required = requiredOf(fd, f.values);
+              return (
+                <div className={fd.col || "col-12"} key={fd.name}>
+                  {fd.type === "textarea" ? (
+                    <TextArea label={label} value={f.values[fd.name]} onChange={(v) => f.set(fd.name, v)} error={f.errors[fd.name]} required={required} rows={3} />
+                  ) : fd.type === "check" ? (
+                    <CheckField label={label} checked={!!f.values[fd.name]} onChange={(v) => f.set(fd.name, v)} />
+                  ) : fd.type === "select" ? (
+                    <SelectField label={label} value={f.values[fd.name]} onChange={(v) => f.set(fd.name, v)} options={meta?.choices[fd.options!] || []} empty="Choose…" error={f.errors[fd.name]} required={required} />
+                  ) : (
+                    <TextField label={label} type={fd.type || "text"} value={f.values[fd.name]} onChange={(v) => f.set(fd.name, v)} error={f.errors[fd.name]} required={required} help={fd.help} />
+                  )}
+                </div>
+              );
+            })}
           </div>
           <div className="d-flex gap-2"><SubmitButton busy={f.busy} className="btn btn-primary btn-sm">Save</SubmitButton><button type="button" className="btn btn-ghost btn-sm" onClick={() => setEditing(null)}>Cancel</button></div>
         </form>
