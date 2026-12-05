@@ -7,7 +7,7 @@ Production layout:
 | React SPA | **Vercel** | `frontend/` | `frontend/vercel.json` |
 | Django API | **Render** *or* **Railway** | `backend/` | `render.yaml` / `backend/railway.json`, `backend/Dockerfile` |
 | Database | Render PostgreSQL / Railway PostgreSQL / any managed Postgres 14+ | | `DATABASE_URL` |
-| Uploads | AWS S3 or Cloudflare R2 (S3-compatible, private bucket) | | `USE_S3=True` + `AWS_*` |
+| Uploads | Backblaze B2 in production; AWS S3 or Cloudflare R2 also work (S3-compatible, private bucket) | | `USE_S3=True` + `AWS_*` |
 
 > **Why object storage?** Render and Railway containers have ephemeral disks, so files written there disappear on every deploy. Resumes, logos and verification documents therefore go to a **private** S3/R2 bucket. Public images are served with short-lived signed URLs. Private files are streamed only through permission-checked API endpoints. (If you'd rather attach a Render persistent disk, set `USE_S3=False` and point `MEDIA_ROOT` / `PRIVATE_MEDIA_ROOT` at the disk mount.)
 
@@ -18,12 +18,13 @@ Production layout:
 ### PostgreSQL
 Render and Railway both create it for you (below). With any other provider, copy its connection string into `DATABASE_URL`. Set `DB_SSL_REQUIRE=True` if it requires SSL.
 
-### File storage (S3 or Cloudflare R2)
+### File storage (Backblaze B2, Cloudflare R2 or AWS S3)
 1. Create a bucket, for example `internconnect-uploads`. Keep **Block all public access ON**.
 2. Create an access key limited to that bucket (`s3:GetObject`, `s3:PutObject`, `s3:DeleteObject`, `s3:ListBucket`).
 3. Set `AWS_STORAGE_BUCKET_NAME`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `AWS_S3_REGION_NAME` (for example `ap-south-1`).
    For **R2**, also set `AWS_S3_ENDPOINT_URL=https://<account-id>.r2.cloudflarestorage.com` and `AWS_S3_REGION_NAME=auto`.
-   Deploy with `USE_S3=False` first: the server tests the bucket on boot (`manage.py check_storage`) and shows the result under `"storage"` on `/api/v1/status/data/`. Set `USE_S3=True` once it says `OK`. Step by step for R2: [cloudflare.md §5](cloudflare.md#5-r2-file-storage-private-bucket-works-without-a-custom-domain).
+   For **Backblaze B2** (production; no payment card needed), set `AWS_S3_ENDPOINT_URL=https://s3.<region>.backblazeb2.com` and `AWS_S3_REGION_NAME=<region>`.
+   Deploy with `USE_S3=False` first: the server tests the bucket on boot (`manage.py check_storage`) and shows the result under `"storage"` on `/api/v1/status/data/`. Set `USE_S3=True` once it says `OK`. Step by step: [cloudflare.md §5](cloudflare.md#5-r2-file-storage-private-bucket-works-without-a-custom-domain) (R2) or §5b (Backblaze B2).
 
 ### Email (SMTP)
 Any SMTP provider works (SendGrid, Amazon SES, Postmark, Zoho, …). Set `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD` and `DEFAULT_FROM_EMAIL`, and configure SPF and DKIM for the sending domain. Verification, password-reset and notification emails link to `FRONTEND_URL`.
@@ -117,7 +118,7 @@ If you don't want Vercel to proxy the API, set `VITE_API_URL=https://<api-host>`
 - *Search, reverse geocoding and routes:* Photon and FOSSGIS OSRM through the API (`/api/v1/geo/search|reverse|route/`), cached and rate-limited by `THROTTLE_GEO`. Set `GEOCODER_URL`, `REVERSE_GEOCODER_URL` and `ROUTER_URL` to your own servers before real traffic.
 - *Real offices:* `IMPORT_OSM_CITIES=all` on the first boot (free plan) or `python manage.py import_osm_places --all-cities` imports OpenStreetMap offices (ODbL) shown as "Not on InternConnect yet".
 
-**Security add-ons:** Cloudflare Turnstile (`TURNSTILE_SITE_KEY` + `TURNSTILE_SECRET_KEY`, both or neither) and R2 storage work on the current `.vercel.app` / `.onrender.com` addresses; WAF, DNS and cache rules need a custom domain. All are covered in [cloudflare.md](cloudflare.md). `GET /api/v1/status/data/` shows whether Turnstile is on and which storage is in use.
+**Security add-ons:** Cloudflare Turnstile (`TURNSTILE_SITE_KEY` + `TURNSTILE_SECRET_KEY`, both or neither) and object storage (Backblaze B2 in production, or R2) work on the current `.vercel.app` / `.onrender.com` addresses; WAF, DNS and cache rules need a custom domain. All are covered in [cloudflare.md](cloudflare.md). `GET /api/v1/status/data/` shows whether Turnstile is on and which storage is in use.
 
 **Frontend:** see `frontend/.env.example`. Nothing is required in proxy mode. `VITE_API_URL` is only used for direct mode. Only `VITE_*` variables reach the browser, so never put secrets there.
 

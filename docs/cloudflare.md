@@ -1,6 +1,6 @@
 # Cloudflare setup (DNS, SSL, WAF, Turnstile, R2, caching, monitoring)
 
-**Current status (December 2026):** the site runs at `internconnect-go.vercel.app` (frontend, Vercel) and `internconnect-lw8j.onrender.com` (API, Render). A `.vercel.app` address belongs to Vercel, so Cloudflare **can't** manage its DNS, SSL, firewall or cache. Vercel already provides HTTPS, a global CDN and DDoS protection for it. Sections 1–3 and 6 (DNS, SSL, WAF, caching) apply only once you **own a domain** (for example `internconnect.in`); nothing in this repository claims they are active today. **Turnstile (section 4) and R2 (section 5) work now, on the current addresses.**
+**Current status (December 2026):** the site runs at `internconnect-go.vercel.app` (frontend, Vercel) and `internconnect-lw8j.onrender.com` (API, Render). A `.vercel.app` address belongs to Vercel, so Cloudflare **can't** manage its DNS, SSL, firewall or cache. Vercel already provides HTTPS, a global CDN and DDoS protection for it. Sections 1–3 and 6 (DNS, SSL, WAF, caching) apply only once you **own a domain** (for example `internconnect.in`); nothing in this repository claims they are active today. **Turnstile (section 4) and object storage (R2, section 5, or Backblaze B2, section 5b) work now, on the current addresses. Production uses Turnstile and Backblaze B2.**
 
 Beginner note: Cloudflare sits between visitors and your servers only for hostnames whose DNS it controls **and** that are set to "Proxied" (orange cloud). "DNS only" (grey cloud) records just point the name at the server; Cloudflare's firewall and cache don't see that traffic.
 
@@ -190,6 +190,38 @@ Deployment risks:
   again. Switch R2 on early, while there are few users.
 - Don't change `AWS_STORAGE_BUCKET_NAME` or delete the bucket later: stored file paths point into it.
 - Rotating the R2 token: create a new token, update both keys in Render, then delete the old token.
+
+### 5b. Backblaze B2 instead of R2 (no payment card): what production uses
+
+R2 can't be switched on without a payment card. Backblaze B2 is S3-compatible, has 10 GB free and signs up
+without a card, and the code needs no change: the same `AWS_*` settings, `check_storage` test and access
+rules apply. **The live site uses B2** (bucket `internconnect-media-om`, region `us-east-005`, since
+5 December 2026).
+
+1. Sign up at backblaze.com (B2 Cloud Storage) and pick a region.
+2. **Buckets → Create a Bucket**: a globally unique name (e.g. `internconnect-media-<you>`), Files in Bucket:
+   **Private**. Note the bucket's **Endpoint**, e.g. `s3.us-east-005.backblazeb2.com`.
+3. Optional but recommended: **Lifecycle Settings → Keep only the last version of the file**, so deleted and
+   replaced files don't keep using the free 10 GB.
+4. **Application Keys → Add a New Application Key**: access to that bucket only, **Read and Write**. Copy
+   the `keyID` and `applicationKey` (shown once) straight into Render, never into chats, tickets or the repo.
+5. Render → Environment (leave `USE_S3` unset for now):
+   ```
+   AWS_STORAGE_BUCKET_NAME=<bucket name>
+   AWS_ACCESS_KEY_ID=<keyID>
+   AWS_SECRET_ACCESS_KEY=<applicationKey>
+   AWS_S3_ENDPOINT_URL=https://s3.<region>.backblazeb2.com
+   AWS_S3_REGION_NAME=<region>        # the middle of the endpoint, e.g. us-east-005
+   ```
+   Render shows a notice suggesting OIDC for "AWS keys": that only applies to Amazon AWS, so ignore it.
+6. Wait for the redeploy, then check `/api/v1/status/data/` → `"storage"."check"` starts with `OK:`.
+7. Add `USE_S3=True`. After that redeploy the status shows `"backend": "s3"`.
+
+Rotating the key: create a new application key, put both new values in Render, save, then delete the old
+key in Backblaze. Do the same straight away if a key is ever pasted somewhere it shouldn't be.
+
+Switching between B2 and R2 later: stored file paths are relative to the bucket, so copy all objects across
+(for example with `rclone copy`) **before** changing the `AWS_*` values, or existing files will be missing.
 
 ## 6. Caching and performance
 
