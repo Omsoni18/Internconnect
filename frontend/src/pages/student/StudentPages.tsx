@@ -12,6 +12,9 @@ import { useApi, useDocumentTitle, useForm, useQueryState } from "../../lib/hook
 import { useMeta } from "../../lib/meta";
 import type { Interview, Paginated, Resume } from "../../lib/types";
 
+/** Same list the server accepts (backend/core/validators.py RESUME_MIME_TYPES). */
+const RESUME_ACCEPT = ".pdf,.doc,.docx,.odt,.rtf,.txt,.ppt,.pptx,.odp";
+
 // ------------------------------------------------------------------ preferences
 
 export function Preferences() {
@@ -103,7 +106,7 @@ export function Resumes() {
                 <button className="btn btn-ghost btn-sm text-danger" aria-label={`Delete ${r.title}`} onClick={() => window.confirm("Delete this resume?") && act(() => api(`/student/resumes/${r.id}/`, { method: "DELETE" }))}><i className="bi bi-trash" /></button>
               </div>
             ))}
-            {data && !data.length && <Empty icon="file-earmark-person" title="No resumes yet" text="Upload a PDF or Word resume to start applying." />}
+            {data && !data.length && <Empty icon="file-earmark-person" title="No resumes yet" text="Upload a resume or portfolio (PDF, Word, slides and more) to start applying." />}
           </div>
         </div>
         <div className="col-lg-5">
@@ -135,8 +138,9 @@ export function Resumes() {
             <div className="card-body">
               <TextField label="Title" value={title} onChange={setTitle} maxLength={100} required />
               <div className="mb-3">
-                <label className="form-label" htmlFor="resume-file">Resume file (PDF, DOC or DOCX, max 4 MB) <span className="req">*</span></label>
-                <input ref={fileRef} id="resume-file" className={`form-control ${err ? "is-invalid" : ""}`} type="file" accept=".pdf,.doc,.docx" onChange={(e) => setFile(e.target.files?.[0] || null)} />
+                <label className="form-label" htmlFor="resume-file">Resume or portfolio file <span className="req">*</span></label>
+                <input ref={fileRef} id="resume-file" aria-describedby="resume-file-help" className={`form-control ${err ? "is-invalid" : ""}`} type="file" accept={RESUME_ACCEPT} onChange={(e) => setFile(e.target.files?.[0] || null)} />
+                <div id="resume-file-help" className="form-text">Documents: PDF, DOC, DOCX, ODT, RTF, TXT. Portfolio slides: PPT, PPTX, ODP. Max 4 MB.</div>
                 {err && <div className="invalid-feedback d-block">{err}</div>}
               </div>
               <CheckField label="Use as my default resume" checked={isDefault} onChange={setIsDefault} />

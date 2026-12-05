@@ -63,7 +63,7 @@ Throttles (per IP / user): anonymous 300/min, user 600/min, auth endpoints 20/mi
 | GET/PATCH | `/student/profile/` | Details, skills (names), preferences (`preferred_categories` ids, `preferred_city`, `search_radius_km`, `preferred_work_modes`, `preferred_duration_months`, `paid_preference`, `expected_stipend`, `available_from`), `completion` |
 | POST/DELETE | `/student/profile/photo/` | multipart `photo` |
 | CRUD | `/student/educations/`, `/student/experiences/`, `/student/projects/`, `/student/certifications/` | |
-| GET/POST | `/student/resumes/` | multipart `title, file, is_default`. PDF/DOC/DOCX up to 4 MB, at most 5 per student |
+| GET/POST | `/student/resumes/` | multipart `title, file, is_default`. resume or portfolio: PDF, DOC, DOCX, ODT, RTF, TXT, PPT, PPTX, ODP up to 4 MB (type checked from the contents), at most 5 per student |
 | DELETE | `/student/resumes/{id}/` | Not allowed if attached to an application |
 | POST | `/student/resumes/{id}/default/` | |
 | GET | `/resumes/{id}/download/?inline=1` | Owner, a company the student applied to, or admin |
