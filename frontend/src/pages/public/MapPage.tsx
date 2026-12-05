@@ -1,7 +1,7 @@
 import PlaceField from "../../components/PlaceField";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { ExploreMap } from "../../components/MapView";
+import { ExploreMap, type SearchArea } from "../../components/MapView";
 import { useToast } from "../../components/toast";
 import { ErrorState, LogoBox, Stars } from "../../components/ui";
 import { api, mediaUrl } from "../../lib/api";
@@ -61,8 +61,9 @@ function useGeoSearch(q: string, near: LatLng | null) {
   return results;
 }
 
-function MapControls({ styleKey, setStyleKey, tilt, setTilt, onReset }: {
+function MapControls({ styleKey, setStyleKey, tilt, setTilt, onReset, streetView, setStreetView }: {
   styleKey: MapStyleKey; setStyleKey: (s: MapStyleKey) => void; tilt: boolean; setTilt: (b: boolean) => void; onReset: () => void;
+  streetView: boolean; setStreetView: (b: boolean) => void;
 }) {
   const opts: { key: MapStyleKey; label: string; icon: string }[] = [
     { key: "streets", label: "Standard", icon: "map" },
@@ -79,6 +80,10 @@ function MapControls({ styleKey, setStyleKey, tilt, setTilt, onReset }: {
       ))}
       <button type="button" className={tilt ? "active" : ""} aria-pressed={tilt} onClick={() => setTilt(!tilt)} title="Tilt the map to see 3D buildings">
         <i className="bi bi-badge-3d" /><span>3D</span>
+      </button>
+      <button type="button" className={streetView ? "active" : ""} aria-pressed={streetView} onClick={() => setStreetView(!streetView)}
+        title="Street view: tap a street on the map to see photos of it">
+        <i className="bi bi-person-walking" /><span>Street</span>
       </button>
       <button type="button" onClick={onReset} title="Reset the map view (north up, fit results)">
         <i className="bi bi-arrows-angle-contract" /><span>Reset</span>
@@ -398,6 +403,19 @@ export default function MapPage() {
   const [routing, setRouting] = useState(false);
   const [route, setRoute] = useState<Route | null>(null);
   const [searched, setSearched] = useState<MapPlace | null>(null);
+  const [area, setArea] = useState<SearchArea | null>(null);
+  const [streetView, setStreetView] = useState(false);
+  // Pin the searched place at once; draw its outline when OpenStreetMap has one (villages often don't).
+  const AREA_KINDS: Record<string, string> = { city: "city", town: "town", village: "village", hamlet: "village", locality: "locality",
+    suburb: "locality", neighbourhood: "locality", quarter: "locality", district: "district", county: "district", state: "state" };
+  const showArea = (label: string, at: LatLng, kind: string, pin = true) => {
+    const k = AREA_KINDS[kind];
+    setArea({ label, at, outline: null, bbox: null, pin });
+    if (!k) return;  // a street, shop or building: just the pin
+    api<{ result: { geometry: any; bbox: [number, number, number, number] } | null }>("/geo/boundary/", { params: { at: `${at.lat},${at.lng}`, kind: k } })
+      .then((r) => { if (r.result) setArea((cur) => (cur && cur.at.lat === at.lat && cur.at.lng === at.lng ? { ...cur, outline: r.result!.geometry, bbox: r.result!.bbox } : cur)); })
+      .catch(() => { /* the pin alone is fine */ });
+  };
   const viewport = useRef<[number, number, number, number] | null>(null);
   const geoResults = useGeoSearch(focus ? q : "", me);
 
@@ -447,7 +465,7 @@ export default function MapPage() {
 
   const nearMe = async () => {
     setLocating(true);
-    try { const p = await locateMe(); setMe(p); setOrigin({ label: "you", at: p }); return p; }
+    try { const p = await locateMe(); setMe(p); setOrigin({ label: "you", at: p }); setArea(null); return p; }
     catch (e: any) { toast(`${e.message} You can search for an area, postcode or city instead.`, "danger"); return null; }
     finally { setLocating(false); }
   };
@@ -462,6 +480,7 @@ export default function MapPage() {
     setFocus(false);
     setQ("");
     setOrigin({ label: r.name, at: { lat: r.lat, lng: r.lng } });
+    showArea(r.name, { lat: r.lat, lng: r.lng }, r.type, false);  // the searched pin below marks the spot
     setSearched({ id, name: r.name, kind: "search", category: null, category_slug: null, city_name: r.label, address: r.label, location: { lat: r.lat, lng: r.lng, precise: true } });
     update({ q: "", place: id, company: "" }, false);
   };
@@ -533,13 +552,16 @@ export default function MapPage() {
           </div>
           <PlaceField label="Search around any city, town or village" hideLabel withMapResults clearable={false} className="mt-2 mb-0 place-field-sm"
             value={otherPlace} placeholder={origin && origin.label !== "you" ? `Around ${origin.label}` : "Search around any city, town or village…"}
-            onChange={(id, p) => { setOtherPlace(id); if (p) setOrigin({ label: p.name, at: { lat: p.lat, lng: p.lng } }); }} />
+            onChange={(id, p) => {
+              setOtherPlace(id);
+              if (p) { setOrigin({ label: p.name, at: { lat: p.lat, lng: p.lng } }); showArea(p.name, { lat: p.lat, lng: p.lng }, p.kind); }
+            }} />
           <div className="map-filters d-flex flex-nowrap gap-2 mt-2">
             <select className="form-select form-select-sm flex-grow-1" value={radius || ""} onChange={(e) => setRadius(e.target.value)} aria-label="Distance">
               <option value="">Any distance</option>
               {RADII.map((km) => <option key={km} value={km}>Within {km} km</option>)}
             </select>
-            {origin && <button type="button" className="btn btn-sm btn-ghost text-nowrap text-truncate" style={{ maxWidth: "50%" }} onClick={() => { setOrigin(null); setOtherPlace(""); update({ radius: "" }, false); }} aria-label={`Clear location ${origin.label === "you" ? "(my location)" : origin.label}`}><i className="bi bi-x-lg me-1" />{origin.label === "you" ? "My location" : origin.label}</button>}
+            {origin && <button type="button" className="btn btn-sm btn-ghost text-nowrap text-truncate" style={{ maxWidth: "50%" }} onClick={() => { setOrigin(null); setOtherPlace(""); setArea(null); update({ radius: "" }, false); }} aria-label={`Clear location ${origin.label === "you" ? "(my location)" : origin.label}`}><i className="bi bi-x-lg me-1" />{origin.label === "you" ? "My location" : origin.label}</button>}
           </div>
         </div>
 
@@ -571,11 +593,13 @@ export default function MapPage() {
       <div className="map-main">
         <ExploreMap
           companies={companies} places={allPlaces} selection={selection} me={me} route={route} styleKey={styleKey} tilt={tilt}
-          circle={origin && radius ? { at: origin.at, km: radius } : null} focus={origin?.at || null}
+          circle={origin && radius ? { at: origin.at, km: radius } : null} focus={origin?.at || null} area={area}
+          streetView={streetView} onStreetViewDone={() => setStreetView(false)}
           onSelect={(s) => select(s)} onViewport={onViewport}
           fitKey={`${params.q}|${params.category}|${params.hiring}|${params.kind}|${!!data}|${origin ? `${origin.at.lat},${origin.at.lng}` : ""}|${radius}|${resetN}`}
         />
-        <MapControls styleKey={styleKey} setStyleKey={setStyleKey} tilt={tilt} setTilt={setTilt} onReset={() => { setTilt(false); setResetN((n) => n + 1); }} />
+        <MapControls styleKey={styleKey} setStyleKey={setStyleKey} tilt={tilt} setTilt={setTilt} onReset={() => { setTilt(false); setResetN((n) => n + 1); }}
+          streetView={streetView} setStreetView={(on) => { setStreetView(on); if (on) toast("Tap a street on the map to see street view there."); }} />
         {!panel && (
           <button type="button" className="map-view-toggle" onClick={() => setSheetOpen(!sheetOpen)} aria-pressed={sheetOpen}>
             <i className={`bi bi-${sheetOpen ? "map" : "list-ul"} me-1`} />{sheetOpen ? "Map view" : "List view"}

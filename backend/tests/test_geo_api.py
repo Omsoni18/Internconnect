@@ -89,3 +89,47 @@ class GeoTests(BaseTestCase):
         self.assertEqual(r.json()["result"]["city"], "Vadodara")
         self.assertIn("/reverse?lat=22.31", m.call_args[0][0].full_url)
         self.assertEqual(self.client.get(self.url("/geo/reverse/?at=51.5,-0.1")).status_code, 400)
+
+
+NOMINATIM_CITY = {"name": "Vadodara", "display_name": "Vadodara, Vadodara District, Gujarat, India",
+                  "addresstype": "city", "boundingbox": ["22.21", "22.39", "73.09", "73.27"],
+                  "geojson": {"type": "Polygon", "coordinates": [[[73.09, 22.21], [73.27, 22.21], [73.27, 22.39],
+                                                                    [73.09, 22.39], [73.09, 22.21]]]}}
+
+
+class BoundaryTests(BaseTestCase):
+    def setUp(self):
+        super().setUp()
+        from django.core.cache import cache
+        cache.clear()
+
+    def get(self, **params):
+        return self.client.get(self.url("/geo/boundary/"), params)
+
+    def test_city_outline_is_returned_and_cached(self):
+        with mock.patch("urllib.request.urlopen", return_value=io.BytesIO(json.dumps(NOMINATIM_CITY).encode())) as m:
+            r = self.get(at="22.3072,73.1812", kind="city")
+            self.get(at="22.3072,73.1812", kind="city")
+        self.assertEqual(r.status_code, 200)
+        res = r.json()["result"]
+        self.assertEqual((res["name"], res["type"], res["geometry"]["type"]), ("Vadodara", "city", "Polygon"))
+        self.assertEqual(res["bbox"], [73.09, 22.21, 73.27, 22.39])
+        self.assertEqual(m.call_count, 1)  # second call served from cache
+        url = m.call_args[0][0].full_url
+        self.assertIn("nominatim.openstreetmap.org/reverse", url)
+        self.assertIn("zoom=10", url)
+        self.assertIn("polygon_geojson=1", url)
+        self.assertIn("InternConnect", m.call_args[0][0].get_header("User-agent"))
+
+    def test_point_only_places_have_no_outline(self):
+        village = {**NOMINATIM_CITY, "geojson": {"type": "Point", "coordinates": [73.1, 22.3]}}
+        with mock.patch("urllib.request.urlopen", return_value=io.BytesIO(json.dumps(village).encode())) as m:
+            r = self.get(at="22.3,73.1", kind="village")
+        self.assertIsNone(r.json()["result"])
+        self.assertIn("zoom=14", m.call_args[0][0].full_url)
+
+    def test_validation_and_outage(self):
+        self.assertEqual(self.get(at="51.5,-0.12", kind="city").status_code, 400)  # outside India
+        self.assertEqual(self.get(at="22.3,73.1", kind="planet").status_code, 400)
+        with mock.patch("urllib.request.urlopen", side_effect=TimeoutError("slow")):
+            self.assertEqual(self.get(at="22.3,73.1", kind="town").status_code, 503)

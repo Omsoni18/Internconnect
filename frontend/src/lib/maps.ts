@@ -77,6 +77,8 @@ export const MAP_STYLES = {
 };
 const SAT_TILES: string = env.VITE_MAP_SATELLITE_TILES || "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}";
 const SAT_LABELS: string = env.VITE_MAP_SATELLITE_LABELS || "https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}";
+// Roads drawn over the satellite photo (a "hybrid" view).
+const SAT_ROADS: string = env.VITE_MAP_SATELLITE_ROADS || "https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}";
 const SAT_ATTRIBUTION: string = env.VITE_MAP_SATELLITE_ATTRIBUTION || "Imagery &copy; Esri, Maxar, Earthstar Geographics";
 
 export type MapStyleKey = "streets" | "light" | "dark" | "satellite";
@@ -87,10 +89,12 @@ export function styleFor(key: MapStyleKey): string | object {
     version: 8,
     sources: {
       sat: { type: "raster", tiles: [SAT_TILES], tileSize: 256, maxzoom: 19, attribution: SAT_ATTRIBUTION },
+      roads: { type: "raster", tiles: [SAT_ROADS], tileSize: 256, maxzoom: 19 },
       labels: { type: "raster", tiles: [SAT_LABELS], tileSize: 256, maxzoom: 19 },
     },
     layers: [
       { id: "sat", type: "raster", source: "sat" },
+      { id: "roads", type: "raster", source: "roads", paint: { "raster-opacity": 0.9 } },
       { id: "labels", type: "raster", source: "labels" },
     ],
   };
@@ -115,6 +119,17 @@ export function directionsUrl(
   }
   const engine = { car: "fossgis_osrm_car", bike: "fossgis_osrm_bike", foot: "fossgis_osrm_foot" }[opts.mode || "car"];
   return `https://www.openstreetmap.org/directions?engine=${engine}&route=${opts.origin ? `${opts.origin.lat},${opts.origin.lng}` : ""};${to.lat},${to.lng}`;
+}
+
+/** Street-level photos of a point, opened in a new tab. Google Street View (best coverage in India)
+ * through its public link format, no API key or Google code on our site; Mapillary is the open,
+ * community-contributed alternative. */
+export function streetViewUrls(at: LatLng) {
+  const ll = `${at.lat.toFixed(6)},${at.lng.toFixed(6)}`;
+  return {
+    google: `https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${ll}`,
+    mapillary: `https://www.mapillary.com/app/?lat=${at.lat.toFixed(6)}&lng=${at.lng.toFixed(6)}&z=17`,
+  };
 }
 
 /** Great-circle distance in km. */

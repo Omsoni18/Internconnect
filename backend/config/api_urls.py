@@ -100,6 +100,7 @@ urlpatterns = [
     path("geo/search/", geo.search),
     path("geo/route/", geo.route),
     path("geo/reverse/", geo.reverse),
+    path("geo/boundary/", geo.boundary),
     path("geo/places/", places.search),
     path("geo/places/<int:pk>/", places.detail),
     path("geo/states/", places.state_list),
