@@ -2,6 +2,7 @@ import PlaceField from "../../components/PlaceField";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { ExploreMap, type SearchArea } from "../../components/MapView";
+import NavigationPanel, { type NavFix } from "../../components/NavigationPanel";
 import { useToast } from "../../components/toast";
 import { ErrorState, LogoBox, Stars } from "../../components/ui";
 import { api, mediaUrl } from "../../lib/api";
@@ -258,13 +259,20 @@ function stepIcon(type: string, mod: string) {
   return "arrow-up";
 }
 
-function RoutePanel({ target, me, setMe, onClose, onRoute }: {
+function RoutePanel({ target, me, setMe, onClose, onRoute, onFix, start, onShareState }: {
   target: Target; me: LatLng | null; setMe: (p: LatLng) => void; onClose: () => void; onRoute: (r: Route | null) => void;
+  onFix: (f: NavFix | null) => void;
+  /** from a shared route link */
+  start?: { origin: { label: string; at: LatLng } | null; mode: TravelMode };
+  /** keep the URL in sync so the route can be shared */
+  onShareState: (origin: LatLng | null, mode: TravelMode) => void;
 }) {
   const toast = useToast();
-  const [mode, setMode] = useState<TravelMode>("car");
+  const [mode, setMode] = useState<TravelMode>(start?.mode || "car");
   const [pick, setPick] = useState(0);
-  const [origin, setOrigin] = useState<{ label: string; at: LatLng } | null>(me ? { label: "Your location", at: me } : null);
+  const [navigating, setNavigating] = useState(false);
+  const [origin, setOrigin] = useState<{ label: string; at: LatLng } | null>(start?.origin || (me ? { label: "Your location", at: me } : null));
+  useEffect(() => { onShareState(origin?.at || null, mode); }, [origin, mode]); // eslint-disable-line react-hooks/exhaustive-deps
   const [q, setQ] = useState("");
   const results = useGeoSearch(q, me);
   const [route, setRoute] = useState<Route | null>(null);
@@ -296,6 +304,15 @@ function RoutePanel({ target, me, setMe, onClose, onRoute }: {
     try { const p = await locateMe(); setMe(p); setOrigin({ label: "Your location", at: p }); }
     catch (e: any) { toast(e.message, "danger"); }
   };
+
+  if (navigating && chosen) {
+    return (
+      <div className="map-detail">
+        <NavigationPanel route={chosen} mode={mode} target={target} icon={stepIcon}
+          onRoute={(r) => onRoute(r)} onFix={onFix} onExit={() => { setNavigating(false); choose(pick); }} />
+      </div>
+    );
+  }
 
   return (
     <div className="map-detail">
@@ -339,25 +356,43 @@ function RoutePanel({ target, me, setMe, onClose, onRoute }: {
       {err && !busy && <div className="alert alert-warning small mt-2">{err}</div>}
       {chosen && !busy && (
         <>
-          {options.length > 1 && (
-            <div className="route-options" role="radiogroup" aria-label="Routes">
-              {options.map((r, i) => (
-                <button key={i} type="button" role="radio" aria-checked={pick === i} className={pick === i ? "active" : ""} onClick={() => choose(i)}>
-                  <b>{fmtDuration(r.duration_s)}</b><span>{fmtKm(r.distance_m / 1000)}{r.summary ? ` · via ${r.summary.split(",")[0]}` : ""}</span>
-                  {i === 0 && <small>Fastest</small>}
+          <div className="route-cards" role="radiogroup" aria-label={options.length > 1 ? "Choose a route" : "Route"}>
+            {options.map((r, i) => {
+              const labels = r.labels || [];
+              return (
+                <button key={i} type="button" role="radio" aria-checked={pick === i} className={`route-card ${pick === i ? "active" : ""}`} onClick={() => choose(i)}>
+                  <div className="d-flex align-items-baseline gap-2">
+                    <span className="route-card-no">Route {i + 1}</span>
+                    {labels.includes("fastest") && <span className="badge text-bg-success">Fastest</span>}
+                    {labels.includes("shortest") && <span className="badge text-bg-primary">Shortest</span>}
+                  </div>
+                  <div className="route-card-main"><b>{fmtDuration(r.duration_s)}</b><span>{fmtKm(r.distance_m / 1000)}</span></div>
+                  {(r.main_roads?.length || r.summary) && <div className="route-card-via text-truncate">via {(r.main_roads?.length ? r.main_roads : [r.summary!]).join(", ")}</div>}
+                  {options.length > 1 && i > 0 && options[0].duration_s < r.duration_s && (
+                    <div className="route-card-note">{fmtDuration(r.duration_s - options[0].duration_s)} slower{r.distance_m < options[0].distance_m ? `, ${fmtKm((options[0].distance_m - r.distance_m) / 1000)} shorter` : ""}</div>
+                  )}
                 </button>
-              ))}
-            </div>
-          )}
-          <div className="route-summary">
-            <div><b className="fs-5 text-success">{fmtDuration(chosen.duration_s)}</b> <span className="text-muted">({fmtKm(chosen.distance_m / 1000)})</span></div>
-            <div className="small text-muted">
-              {mode === "car" ? "Typical travel time without live traffic" : "Using paths suited to this mode"}
+              );
+            })}
+          </div>
+          <div className="small text-muted mb-2">
+            {mode === "car" ? "Typical travel times without live traffic." : "Using paths suited to this mode."}{options.length === 1 ? " The router found one route." : ""}
+          </div>
+          <div className="d-grid gap-2 mb-3">
+            <button type="button" className="btn btn-accent btn-lg" onClick={() => setNavigating(true)}><i className="bi bi-cursor-fill me-1" />Start navigation</button>
+            <div className="d-flex gap-2">
+              <a className="btn btn-outline-primary btn-sm flex-grow-1" href={directionsUrl(target, { mode, origin: origin?.at })} target="_blank" rel="noopener noreferrer">
+                <i className="bi bi-box-arrow-up-right me-1" />Open in maps app
+              </a>
+              <button type="button" className="btn btn-outline-primary btn-sm flex-grow-1" onClick={async () => {
+                const url = window.location.href;
+                try {
+                  if (navigator.share) await navigator.share({ title: `Route to ${target.name}`, url });
+                  else { await navigator.clipboard.writeText(url); toast("Route link copied."); }
+                } catch { /* cancelled */ }
+              }}><i className="bi bi-share me-1" />Share route</button>
             </div>
           </div>
-          <a className="btn btn-primary w-100 mb-3" href={directionsUrl(target, { mode, origin: origin?.at })} target="_blank" rel="noopener noreferrer">
-            <i className="bi bi-cursor-fill me-1" />Start navigation in your maps app
-          </a>
           <ol className="route-steps">
             {chosen.steps.map((s, i) => (
               <li key={i}>
@@ -400,7 +435,14 @@ export default function MapPage() {
   const [otherPlace, setOtherPlace] = useState("");
   const [places, setPlaces] = useState<MapPlace[]>([]);
   const [zoom, setZoom] = useState(4);
-  const [routing, setRouting] = useState(false);
+  // Directions open? Also true when the page is opened from a shared route link (?dir=1&from=lat,lng&mode=car).
+  const [routing, setRouting] = useState(query.dir === "1");
+  const shared = useRef(query.dir === "1" ? (() => {
+    const [la, ln] = String(query.from || "").split(",").map(Number);
+    const mode = (["car", "bike", "foot"].includes(query.mode) ? query.mode : "car") as TravelMode;
+    return { origin: Number.isFinite(la) && Number.isFinite(ln) && query.from ? { label: "Shared start point", at: { lat: la, lng: ln } } : null, mode };
+  })() : undefined);
+  const [fix, setFix] = useState<NavFix | null>(null);
   const [route, setRoute] = useState<Route | null>(null);
   const [searched, setSearched] = useState<MapPlace | null>(null);
   const [area, setArea] = useState<SearchArea | null>(null);
@@ -455,12 +497,13 @@ export default function MapPage() {
   const selPlace = selection?.kind === "place" ? allPlaces.find((p) => p.id === selection.id) || null : null;
   const target: Target | null = selCompany || selPlace;
 
+  const noRoute = { dir: "", from: "", mode: "" };
   const select = (s: Selection) => {
     setRouting(false);
     setSheetOpen(false);
-    if (!s) return update({ company: "", place: "" }, false);
-    if (s.kind === "company") update({ company: companies.find((c) => c.id === s.id)?.slug || "", place: "" }, false);
-    else update({ place: s.id, company: "" }, false);
+    if (!s) return update({ company: "", place: "", ...noRoute }, false);
+    if (s.kind === "company") update({ company: companies.find((c) => c.id === s.id)?.slug || "", place: "", ...noRoute }, false);
+    else update({ place: s.id, company: "", ...noRoute }, false);
   };
 
   const nearMe = async () => {
@@ -488,7 +531,10 @@ export default function MapPage() {
 
   let panel: ReactNode = null;
   if (routing && target) {
-    panel = <RoutePanel target={target} me={me} setMe={setMe} onClose={() => setRouting(false)} onRoute={setRoute} />;
+    panel = <RoutePanel target={target} me={me} setMe={setMe} onRoute={setRoute} start={shared.current}
+      onClose={() => { setRouting(false); shared.current = undefined; update(noRoute, false); }}
+      onFix={(f) => { setFix(f); if (f) setMe(f.at); }}
+      onShareState={(o, mode) => update({ dir: "1", from: o ? `${o.lat.toFixed(5)},${o.lng.toFixed(5)}` : "", mode }, false)} />;
   } else if (selCompany) {
     panel = <CompanyPanel c={selCompany} origin={origin} onClose={() => select(null)} onRoute={() => setRouting(true)} />;
   } else if (selPlace?.kind === "search") {
@@ -594,7 +640,7 @@ export default function MapPage() {
         <ExploreMap
           companies={companies} places={allPlaces} selection={selection} me={me} route={route} styleKey={styleKey} tilt={tilt}
           circle={origin && radius ? { at: origin.at, km: radius } : null} focus={origin?.at || null} area={area}
-          streetView={streetView} onStreetViewDone={() => setStreetView(false)}
+          streetView={streetView} onStreetViewDone={() => setStreetView(false)} follow={fix}
           onSelect={(s) => select(s)} onViewport={onViewport}
           fitKey={`${params.q}|${params.category}|${params.hiring}|${params.kind}|${!!data}|${origin ? `${origin.at.lat},${origin.at.lng}` : ""}|${radius}|${resetN}`}
         />

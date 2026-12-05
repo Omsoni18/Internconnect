@@ -198,12 +198,36 @@ def _route(r, mode, with_steps):
         steps = []
         for leg in r.get("legs", []):
             for s in leg.get("steps", []):
+                m = s.get("maneuver", {})
+                loc = m.get("location") or [None, None]
                 steps.append({"instruction": _instruction(s), "distance_m": round(s.get("distance", 0)),
                               "duration_s": round(s.get("duration", 0)),
-                              "type": s.get("maneuver", {}).get("type", ""),
-                              "modifier": s.get("maneuver", {}).get("modifier", "")})
+                              "type": m.get("type", ""), "modifier": m.get("modifier", ""),
+                              "name": s.get("name") or s.get("ref") or "",
+                              # where the manoeuvre happens [lng, lat]: used to say "in 300 m, turn left"
+                              "location": [round(loc[0], 6), round(loc[1], 6)] if loc[0] is not None else None})
         out["steps"] = steps
+        out["main_roads"] = _main_roads(steps)
     return out
+
+
+def _main_roads(steps, limit=3):
+    """Named roads covering the most distance on the route, longest first."""
+    total = {}
+    for s in steps:
+        if s["name"]:
+            total[s["name"]] = total.get(s["name"], 0) + s["distance_m"]
+    return [name for name, _ in sorted(total.items(), key=lambda kv: -kv[1])[:limit]]
+
+
+def _label_routes(routes):
+    """Mark the fastest and the shortest route, from the router's own numbers (never invented)."""
+    if len(routes) < 2:
+        return
+    fastest = min(range(len(routes)), key=lambda i: routes[i]["duration_s"])
+    shortest = min(range(len(routes)), key=lambda i: routes[i]["distance_m"])
+    for i, r in enumerate(routes):
+        r["labels"] = (["fastest"] if i == fastest else []) + (["shortest"] if i == shortest else [])
 
 
 def _osrm(o, d, mode):
@@ -218,6 +242,11 @@ def _osrm(o, d, mode):
         best, *others = data["routes"][:3]
         result = _route(best, mode, with_steps=True)
         result["alternatives"] = [_route(r, mode, with_steps=True) for r in others]
+        result["labels"] = []
+        for r in result["alternatives"]:
+            r["labels"] = []
+        _label_routes([result, *result["alternatives"]])
+        result["provider"] = "OSRM (OpenStreetMap data); typical times, no live traffic"
         return result
 
     result = _cached(url, 60 * 30, run)

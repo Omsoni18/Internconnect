@@ -133,3 +133,38 @@ class BoundaryTests(BaseTestCase):
         self.assertEqual(self.get(at="22.3,73.1", kind="planet").status_code, 400)
         with mock.patch("urllib.request.urlopen", side_effect=TimeoutError("slow")):
             self.assertEqual(self.get(at="22.3,73.1", kind="town").status_code, 503)
+
+
+def _osrm_route(distance, duration, roads):
+    steps = [{"name": name, "distance": dist, "duration": dist / 10,
+              "maneuver": {"type": "turn" if i else "depart", "modifier": "left", "location": [77.6 + i / 100, 12.9]}}
+             for i, (name, dist) in enumerate(roads)]
+    steps.append({"name": "", "distance": 0, "duration": 0, "maneuver": {"type": "arrive", "location": [77.62, 12.93]}})
+    return {"distance": distance, "duration": duration, "legs": [{"steps": steps}],
+            "geometry": {"type": "LineString", "coordinates": [[77.59, 12.97], [77.62, 12.93]]}}
+
+
+class RouteComparisonTests(BaseTestCase):
+    def setUp(self):
+        super().setUp()
+        from django.core.cache import cache
+        cache.clear()
+
+    def test_fastest_and_shortest_come_from_real_numbers(self):
+        data = {"code": "Ok", "routes": [
+            _osrm_route(9000, 1200, [("Outer Ring Road", 6000), ("Hosur Road", 3000)]),   # fastest, longer
+            _osrm_route(7000, 1500, [("Koramangala 80 Feet Road", 5000), ("MG Road", 2000)]),  # shortest, slower
+        ]}
+        with fake(data):
+            d = self.client.get(self.url("/geo/route/?from=12.97,77.59&to=12.93,77.62&mode=car")).json()
+        self.assertEqual(d["labels"], ["fastest"])
+        self.assertEqual(d["alternatives"][0]["labels"], ["shortest"])
+        self.assertEqual(d["main_roads"], ["Outer Ring Road", "Hosur Road"])
+        self.assertEqual(d["steps"][1]["location"], [77.61, 12.9])
+        self.assertEqual(d["steps"][1]["name"], "Hosur Road")
+        self.assertIn("no live traffic", d["provider"])
+
+    def test_single_route_gets_no_invented_labels(self):
+        with fake({"code": "Ok", "routes": [_osrm_route(5000, 600, [("MG Road", 5000)])]}):
+            d = self.client.get(self.url("/geo/route/?from=12.97,77.59&to=12.93,77.62&mode=foot")).json()
+        self.assertEqual((d["labels"], d["alternatives"]), ([], []))

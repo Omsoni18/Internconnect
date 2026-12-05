@@ -567,3 +567,29 @@ img, video, iframe { max-width: 100%; }
 /* Street-view mode: crosshair cursor until the user taps a spot. */
 .street-view-mode .maplibregl-canvas { cursor: crosshair; }
 .sv-popup .maplibregl-popup-content { padding: 12px 14px; border-radius: 10px; }
+/* ---------- Route comparison cards ---------- */
+.route-cards { display: grid; gap: .5rem; margin: .75rem 0 .5rem; }
+.route-card { text-align: left; border: 1px solid var(--bs-border-color); border-radius: 12px; background: #fff; padding: .6rem .8rem; transition: border-color .15s, box-shadow .15s; }
+.route-card:hover { border-color: #9fb3d1; }
+.route-card.active { border-color: var(--bs-primary); box-shadow: 0 0 0 2px rgba(23, 57, 109, .15); }
+.route-card-no { font-size: .75rem; color: var(--bs-secondary-color); font-weight: 600; text-transform: uppercase; letter-spacing: .03em; }
+.route-card-main { display: flex; align-items: baseline; gap: .5rem; margin-top: .15rem; }
+.route-card-main b { font-size: 1.15rem; color: #157347; }
+.route-card-main span { color: var(--bs-secondary-color); }
+.route-card-via, .route-card-note { font-size: .8rem; color: var(--bs-secondary-color); }
+
+/* ---------- Live navigation ---------- */
+.nav-panel { padding-top: .25rem; }
+.nav-next { display: flex; align-items: center; gap: .9rem; background: #17396d; color: #fff; border-radius: 14px; padding: .9rem 1rem; }
+.nav-next.arrived { background: #157347; }
+.nav-next > i { font-size: 2.2rem; line-height: 1; flex: none; }
+.nav-next-dist { font-size: 1.5rem; font-weight: 700; line-height: 1.1; }
+.nav-next-text { font-size: .95rem; opacity: .95; }
+.nav-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: .5rem; margin-top: .75rem; text-align: center; }
+.nav-stats b { display: block; font-size: 1.05rem; }
+.nav-stats span { font-size: .75rem; color: var(--bs-secondary-color); }
+.nav-progress { height: 6px; margin-top: .6rem; }
+.map-me.has-heading::after { content: ""; position: absolute; left: 50%; top: 50%; width: 0; height: 0;
+  border-left: 7px solid transparent; border-right: 7px solid transparent; border-bottom: 12px solid #1a56b8;
+  transform: translate(-50%, -50%) rotate(var(--heading)) translateY(-16px); }
+.map-me { position: relative; }

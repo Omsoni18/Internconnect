@@ -114,10 +114,11 @@ def pick_place(scope, label, text, choice):
     expect(box).to_have_value(re.compile(re.escape(choice)))
 
 
-def new_page(browser, mobile=False):
+def new_page(browser, mobile=False, geolocation=None):
     ctx = browser.new_context(
         viewport={"width": 390, "height": 844} if mobile else {"width": 1366, "height": 900},
         device_scale_factor=2 if mobile else 1, is_mobile=mobile,
+        **({"geolocation": geolocation, "permissions": ["geolocation"]} if geolocation else {}),
     )
     # Serve a tiny offline map style so map behaviour (camera moves, pin drops) doesn't depend on
     # the public tile CDN being reachable from the test runner.
@@ -533,6 +534,84 @@ def main():
             expect(s.get_by_text("Access denied")).to_be_visible()
             s.goto(f"{BASE}/staff")
             expect(s.get_by_text("Access denied")).to_be_visible()
+        _()
+
+        @step("Directions: compare routes, share link, live navigation with off-route reroute and arrival (simulated GPS)")
+        def _():
+            import json as _json
+            import urllib.request as _u
+            with _u.urlopen(f"{BASE}/api/v1/companies/map/?q={RUN}", timeout=30) as resp:
+                found = _json.load(resp)["results"]
+            co = next(x for x in found if x["name"] == COMPANY_NAME)
+            lat, lng = co["location"]["lat"], co["location"]["lng"]
+            start = {"latitude": lat, "longitude": lng - 0.015}  # ~1.5 km west of the office
+
+            def fake_route(a, b, dur, roads):
+                coords = [[a[1], a[0]], [b[1], b[0]]]
+                return {"distance_m": 1550, "duration_s": dur, "mode": "car", "summary": roads[0], "main_roads": roads,
+                        "geometry": {"type": "LineString", "coordinates": coords}, "labels": [],
+                        "steps": [{"instruction": f"Head east on {roads[0]}", "distance_m": 1550, "duration_s": dur, "type": "depart",
+                                   "modifier": "", "name": roads[0], "location": coords[0]},
+                                  {"instruction": "Arrive at your destination", "distance_m": 0, "duration_s": 0, "type": "arrive",
+                                   "modifier": "", "name": "", "location": coords[1]}]}
+            calls = []
+
+            def handle(route):
+                calls.append(route.request.url)
+                q = dict(x.split("=", 1) for x in route.request.url.split("?", 1)[1].split("&"))
+                fa = [float(v) for v in q["from"].replace("%2C", ",").split(",")]
+                best = fake_route(fa, (lat, lng), 300, ["Andheri Kurla Road"])
+                alt = fake_route(fa, (lat, lng), 420, ["Western Express Highway"])
+                best["labels"], alt["labels"], alt["distance_m"] = ["fastest"], ["shortest"], 1500
+                best["alternatives"] = [alt]
+                route.fulfill(status=200, content_type="application/json", body=_json.dumps(best))
+
+            nctx, n = new_page(browser, geolocation=start)
+            n.route("**/api/v1/geo/route/**", handle)
+            n.goto(f"{BASE}/map?company={co['slug']}&dir=1&from={start['latitude']},{start['longitude']}&mode=car")
+            cards = n.get_by_role("radiogroup", name="Choose a route")
+            expect(cards.get_by_role("radio")).to_have_count(2)
+            expect(cards.get_by_text("Fastest")).to_be_visible()
+            expect(cards.get_by_text("Shortest")).to_be_visible()
+            expect(cards.get_by_text("via Western Express Highway")).to_be_visible()
+            cards.get_by_role("radio").nth(1).click()
+            expect(cards.get_by_role("radio").nth(1)).to_have_attribute("aria-checked", "true")
+            cards.get_by_role("radio").nth(0).click()
+            assert "dir=1" in n.url and "mode=car" in n.url and "from=" in n.url  # shareable link
+            shot(n, "13-route-comparison")
+
+            n.get_by_role("button", name="Start navigation").click()
+            nav = n.get_by_role("region", name="Navigation")
+            expect(nav.get_by_text("to go")).to_be_visible()
+            expect(nav.get_by_text("Arrive at your destination")).to_be_visible()  # one straight road: the next manoeuvre is arriving
+            nctx.set_geolocation({"latitude": lat, "longitude": lng - 0.007})   # about half way
+            expect(nav.get_by_text(re.compile(r"^[6-9]\d\d m$")).first).to_be_visible()  # ~750 m left (was 1.5 km)
+            before = len(calls)
+            off = {"latitude": lat + 0.006, "longitude": lng - 0.007}            # ~650 m off the road
+            nctx.set_geolocation(off)
+            n.wait_for_timeout(400)
+            nctx.set_geolocation({**off, "latitude": off["latitude"] + 0.0002})
+            for _ in range(30):
+                if len(calls) > before:
+                    break
+                n.wait_for_timeout(200)
+            assert len(calls) > before, "leaving the route should request a new route"
+            assert calls[-1].split("from=")[1].split("&")[0] != calls[0].split("from=")[1].split("&")[0], "reroute starts from the new position"
+            nctx.set_geolocation({"latitude": lat, "longitude": lng})              # at the office
+            expect(nav.get_by_text("You've arrived")).to_be_visible()
+            shot(n, "14-navigation-arrived")
+            nav.get_by_role("button", name="Done").click()
+            expect(n.get_by_role("button", name="Start navigation")).to_be_visible()
+            nctx.close()
+
+            # Location permission denied: a clear message, no tracking.
+            dctx, d = new_page(browser)
+            dctx.clear_permissions()
+            d.route("**/api/v1/geo/route/**", handle)
+            d.goto(f"{BASE}/map?company={co['slug']}&dir=1&from={start['latitude']},{start['longitude']}&mode=car")
+            d.get_by_role("button", name="Start navigation").click()
+            expect(d.get_by_text(re.compile("Location permission was denied"))).to_be_visible()
+            dctx.close()
         _()
 
         @step("Mobile layout renders (home + dashboard)")

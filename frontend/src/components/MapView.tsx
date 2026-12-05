@@ -82,7 +82,7 @@ function circlePolygon(c: LatLng, km: number, steps = 72) {
 /** A searched place: a pin, plus its outline when OpenStreetMap has one (city / town / village boundary). */
 export type SearchArea = { at: LatLng; label: string; outline: any | null; bbox: [number, number, number, number] | null; pin: boolean };
 
-export function ExploreMap({ companies, places, selection, onSelect, me, fitKey, route, styleKey, tilt, onViewport, circle, focus, area, streetView = false, onStreetViewDone }: {
+export function ExploreMap({ companies, places, selection, onSelect, me, fitKey, route, styleKey, tilt, onViewport, circle, focus, area, streetView = false, onStreetViewDone, follow = null }: {
   companies: MapCompany[];
   places: MapPlace[];
   selection: Selection;
@@ -103,6 +103,8 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
   /** street-view mode: the next tap on the map offers street-level photos of that spot */
   streetView?: boolean;
   onStreetViewDone?: () => void;
+  /** live navigation: keep the camera on the user, heading up */
+  follow?: { at: LatLng; heading: number | null } | null;
 }) {
   const [status, setStatus] = useState<"loading" | "slow" | "ready" | "failed">("loading");
   const el = useRef<HTMLDivElement>(null);
@@ -335,6 +337,27 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
   useEffect(() => {
     el.current?.classList.toggle("street-view-mode", streetView);
   }, [streetView]);
+
+  const following = useRef(false);
+  useEffect(() => {
+    const m = map.current;
+    if (!m) return;
+    el.current?.classList.toggle("navigating", !!follow);
+    if (!follow) {
+      if (following.current) m.easeTo({ pitch: 0, bearing: 0, duration: 600 });
+      following.current = false;
+      return;
+    }
+    following.current = true;
+    m.easeTo({
+      center: [follow.at.lng, follow.at.lat], zoom: Math.max(m.getZoom(), 16.5), pitch: 50,
+      bearing: follow.heading ?? m.getBearing(), duration: 900,
+      padding: isMobile() ? { top: 0, bottom: m.getContainer().clientHeight * 0.35, left: 0, right: 0 } : { top: 0, bottom: 0, left: 0, right: 0 },
+    });
+    // Arrow on the "you are here" dot pointing where the user is heading.
+    const dot = meMarker.current?.getElement().querySelector<HTMLElement>(".map-me");
+    if (dot) { dot.classList.toggle("has-heading", follow.heading !== null); dot.style.setProperty("--heading", `${follow.heading ?? 0}deg`); }
+  }, [follow?.at.lat, follow?.at.lng, follow?.heading, !!follow]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     map.current?.easeTo({ pitch: tilt ? 60 : 0, bearing: tilt ? -17 : 0, duration: 800 });

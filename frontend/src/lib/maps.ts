@@ -165,7 +165,7 @@ export function fmtDuration(s: number) {
   return `${Math.floor(m / 60)} h ${m % 60} min`;
 }
 
-export interface RouteStep { instruction: string; distance_m: number; duration_s: number; type: string; modifier: string }
+export interface RouteStep { instruction: string; distance_m: number; duration_s: number; type: string; modifier: string; name?: string; location?: [number, number] | null }
 
 export interface Route {
   distance_m: number;
@@ -175,6 +175,10 @@ export interface Route {
   geometry: { type: "LineString"; coordinates: [number, number][] };
   steps: RouteStep[];
   alternatives?: Route[];
+  /** "fastest" / "shortest", from the router's own numbers; empty when there is only one route */
+  labels?: string[];
+  main_roads?: string[];
+  provider?: string;
 }
 
 export interface GeoResult {
