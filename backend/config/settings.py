@@ -292,6 +292,12 @@ GEOCODER_BIAS = env("GEOCODER_BIAS", default="22.6,72.6")
 # Optional: server-side Google Maps Platform key with only the Routes API enabled. Turns on
 # bus/metro/train directions ("Transit" tab). Never exposed to browsers.
 ROUTER_URL = env("ROUTER_URL", default="https://routing.openstreetmap.de/routed-{mode}/route/v1/driving/{coords}")
+# Weather and air quality on the map (Open-Meteo, no key). Off by default: Open-Meteo's free API is for
+# non-commercial use; a commercial site needs their paid plan (set WEATHER_URL / AIR_QUALITY_URL to the
+# customer URLs) or a self-hosted Open-Meteo.
+WEATHER_ENABLED = env.bool("WEATHER_ENABLED", default=False)
+WEATHER_URL = env("WEATHER_URL", default="https://api.open-meteo.com/v1/forecast")
+AIR_QUALITY_URL = env("AIR_QUALITY_URL", default="https://air-quality-api.open-meteo.com/v1/air-quality")
 
 # ---------------------------------------------------------------- phone OTP / SMS
 SMS_BACKEND = env("SMS_BACKEND", default="accounts.sms.TwilioSMSBackend")

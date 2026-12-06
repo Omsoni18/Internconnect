@@ -4,7 +4,8 @@ import "maplibre-gl/dist/maplibre-gl.css";
 import { useEffect, useRef, useState } from "react";
 import { mediaUrl } from "../lib/api";
 import { initials } from "../lib/format";
-import { INDIA_CENTER, streetViewUrls, styleFor, type LatLng, type MapCompany, type MapLocation, type MapPlace, type MapStyleKey, type Route, type Selection } from "../lib/maps";
+import { fmtArea, fmtCoords, fmtLength, pathKm, polygonAreaKm2 } from "../lib/measure";
+import { INDIA_CENTER, TERRAIN_ATTRIBUTION, TERRAIN_TILES, streetViewUrls, styleFor, type LatLng, type MapCompany, type MapLocation, type MapPlace, type MapStyleKey, type Route, type Selection } from "../lib/maps";
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]!);
 const isMobile = () => window.innerWidth < 992;
@@ -26,6 +27,47 @@ function createMap(el: HTMLElement, opts: { style?: MapStyleKey; center?: LatLng
   if (opts.fullscreen) map.addControl(new maplibregl.FullscreenControl(), "bottom-right");
   return map;
 }
+
+/** Terrain layer: hill shading plus 3D relief (seen when the map is tilted). Re-applied after style changes. */
+function applyTerrain(m: MLMap, on: boolean, shade = 0.5) {
+  if (!m.isStyleLoaded()) return;
+  if (on) {
+    const dem = { type: "raster-dem" as const, tiles: [TERRAIN_TILES], tileSize: 256, encoding: "terrarium" as const, maxzoom: 15, attribution: TERRAIN_ATTRIBUTION };
+    if (!m.getSource("ic-dem")) m.addSource("ic-dem", dem);
+    if (!m.getSource("ic-shade-dem")) m.addSource("ic-shade-dem", dem);  // MapLibre wants a separate source for hillshade
+    const firstLabel = m.getStyle().layers?.find((l) => l.type === "symbol")?.id;
+    if (!m.getLayer("ic-hillshade")) {
+      m.addLayer({ id: "ic-hillshade", type: "hillshade", source: "ic-shade-dem",
+        paint: { "hillshade-exaggeration": shade, "hillshade-shadow-color": "#2f3b4d", "hillshade-highlight-color": "#ffffff" } }, firstLabel);
+    } else {
+      m.setPaintProperty("ic-hillshade", "hillshade-exaggeration", shade);
+    }
+    m.setTerrain({ source: "ic-dem", exaggeration: 1.4 });
+  } else {
+    if (m.getTerrain()) m.setTerrain(null);
+    if (m.getLayer("ic-hillshade")) m.removeLayer("ic-hillshade");
+  }
+}
+
+const VIEW_KEY = "ic-map-view";
+/** The map position saved on this device (restored when the map page opens without a search). */
+export function savedMapView(): { lat: number; lng: number; zoom: number } | null {
+  try {
+    const v = JSON.parse(localStorage.getItem(VIEW_KEY) || "null");
+    return v && [v.lat, v.lng, v.zoom].every(Number.isFinite) ? v : null;
+  } catch { return null; }
+}
+
+export type ContextAction = "what" | "directions" | "nearby" | "copy" | "share";
+const CONTEXT_ITEMS: [string, string, string][] = [
+  ["what", "geo-alt", "What's here?"],
+  ["directions", "signpost-2", "Directions to here"],
+  ["nearby", "bullseye", "Search around here"],
+  ["measure", "rulers", "Measure distance from here"],
+  ["copy", "clipboard", "Copy coordinates"],
+  ["share", "share", "Share this location"],
+  ["streetview", "person-walking", "Street view here"],
+];
 
 /** Make main roads visible when zoomed out (national and state highways from country level), on top of
  * whichever vector map style is active. Uses the style's own OpenMapTiles roads, so it costs no extra data. */
@@ -93,7 +135,8 @@ export const AMENITY_STYLE: Record<string, { color: string; icon: string; label:
  * or an approximate circle of approxKm when it only has a point. */
 export type SearchArea = { at: LatLng; label: string; outline: any | null; bbox: [number, number, number, number] | null; pin: boolean; approxKm?: number | null };
 
-export function ExploreMap({ companies, places, selection, onSelect, me, fitKey, route, styleKey, tilt, onViewport, circle, focus, area, streetView = false, onStreetViewDone, follow = null, amenities = [], onAmenity, heatmap = false }: {
+export function ExploreMap({ companies, places, selection, onSelect, me, fitKey, route, styleKey, tilt, onViewport, circle, focus, area, streetView = false, onStreetViewDone, follow = null, amenities = [], onAmenity, heatmap = false,
+  heatOpacity = 0.75, terrain = false, terrainShade = 0.5, measuring = false, onMeasuringChange, onContext, initialView = null, rememberView = false }: {
   companies: MapCompany[];
   places: MapPlace[];
   selection: Selection;
@@ -121,6 +164,19 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
   onAmenity?: (a: Amenity) => void;
   /** where the open internships and jobs are (weighted by open roles) */
   heatmap?: boolean;
+  heatOpacity?: number;
+  /** hill shading + 3D relief */
+  terrain?: boolean;
+  terrainShade?: number;
+  /** measuring tool: taps add points; shows length and (optionally) area */
+  measuring?: boolean;
+  onMeasuringChange?: (on: boolean) => void;
+  /** right-click / long-press menu actions handled by the page */
+  onContext?: (action: ContextAction, at: LatLng) => void;
+  /** start here (and remember the view on this device) instead of fitting all companies */
+  initialView?: { lat: number; lng: number; zoom: number } | null;
+  /** save the map position on this device as it moves */
+  rememberView?: boolean;
 }) {
   const [status, setStatus] = useState<"loading" | "slow" | "ready" | "failed">("loading");
   const el = useRef<HTMLDivElement>(null);
@@ -133,8 +189,13 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
   const areaData = useRef<any>({ type: "FeatureCollection", features: [] });
   const areaMarker = useRef<Marker | null>(null);
   const selKey = selection ? `${selection.kind}:${selection.id}` : "";
-  const live = useRef({ onSelect, onViewport, selKey, streetView, onStreetViewDone, onAmenity, amenities, heat: heatmap });
-  live.current = { ...live.current, onSelect, onViewport, selKey, streetView, onStreetViewDone, onAmenity, amenities };
+  const live = useRef({ onSelect, onViewport, selKey, streetView, onStreetViewDone, onAmenity, amenities, heat: heatmap, terrain, terrainShade, measuring, onContext, onMeasuringChange, following: false });
+  live.current = { ...live.current, onSelect, onViewport, selKey, streetView, onStreetViewDone, onAmenity, amenities, terrain, terrainShade, measuring, onContext, onMeasuringChange };
+  const [measurePts, setMeasurePts] = useState<LatLng[]>([]);
+  const [measureArea, setMeasureArea] = useState(false);
+  const measureData = useRef<any>({ type: "FeatureCollection", features: [] });
+  const menu = useRef<maplibregl.Popup | null>(null);
+  const skipFit = useRef(!!initialView);
   const amenityData = useRef<any>({ type: "FeatureCollection", features: [] });
   const heatData = useRef<any>({ type: "FeatureCollection", features: [] });
   const [center, setCenter] = useState<LatLng>(INDIA_CENTER);
@@ -184,6 +245,14 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
       m.addLayer({ id: "radius-fill", type: "fill", source: "radius", paint: { "fill-color": "#17396d", "fill-opacity": 0.06 } });
       m.addLayer({ id: "radius-line", type: "line", source: "radius", paint: { "line-color": "#17396d", "line-width": 2, "line-dasharray": [2, 2] } });
     }
+    if (!m.getSource("measure")) {
+      m.addSource("measure", { type: "geojson", data: measureData.current });
+      m.addLayer({ id: "measure-fill", type: "fill", source: "measure", filter: ["==", ["geometry-type"], "Polygon"], paint: { "fill-color": "#f08a24", "fill-opacity": 0.12 } });
+      m.addLayer({ id: "measure-line", type: "line", source: "measure", filter: ["==", ["geometry-type"], "LineString"],
+        layout: { "line-join": "round", "line-cap": "round" }, paint: { "line-color": "#d9480f", "line-width": 2.5, "line-dasharray": [2, 1.5] } });
+      m.addLayer({ id: "measure-points", type: "circle", source: "measure", filter: ["==", ["geometry-type"], "Point"],
+        paint: { "circle-radius": 5, "circle-color": "#fff", "circle-stroke-color": "#d9480f", "circle-stroke-width": 2.5 } });
+    }
     if (!m.getSource("route")) {
       m.addSource("route", { type: "geojson", data: routeData.current });
       // Alternatives (faded) underneath the chosen route.
@@ -231,18 +300,21 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
   };
 
   useEffect(() => {
-    const m = createMap(el.current!, { fullscreen: true, style: styleKey });
+    const m = createMap(el.current!, { fullscreen: true, style: styleKey,
+      ...(initialView ? { center: { lat: initialView.lat, lng: initialView.lng }, zoom: initialView.zoom } : {}) });
     map.current = m;
     setStatus("loading");
     const slow = window.setTimeout(() => setStatus((s) => (s === "loading" ? "slow" : s)), 12000);
-    m.once("load", () => { window.clearTimeout(slow); setStatus("ready"); });
+    let drawn = false;
+    m.once("load", () => { drawn = true; window.clearTimeout(slow); setStatus("ready"); });
     m.on("error", (e: any) => {
       // Style or tile server unreachable before the first draw: say so instead of a blank area.
-      if (!m.loaded() && /style|Failed to fetch|NetworkError/i.test(String(e?.error?.message || ""))) setStatus("failed");
+      // Only before the first draw: a later tile error (e.g. one terrain tile) mustn't hide a working map.
+      if (!drawn && !m.loaded() && /style|Failed to fetch|NetworkError/i.test(String(e?.error?.message || ""))) setStatus("failed");
     });
-    m.on("style.load", () => { addMajorRoads(m); addLayers(m); syncMarkers(); });
+    m.on("style.load", () => { addMajorRoads(m); addLayers(m); applyTerrain(m, live.current.terrain, live.current.terrainShade); syncMarkers(); });
     m.on("click", "amenities", (e) => {
-      if (live.current.streetView) return;
+      if (live.current.streetView || live.current.measuring) return;
       const id = e.features?.[0]?.properties?.id;
       const a = live.current.amenities.find((x) => x.id === id);
       if (a) live.current.onAmenity?.(a);
@@ -250,30 +322,70 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
     m.on("mouseenter", "amenities", () => { m.getCanvas().style.cursor = "pointer"; });
     m.on("mouseleave", "amenities", () => { m.getCanvas().style.cursor = ""; });
     m.on("moveend", () => { const c = m.getCenter(); setCenter({ lat: c.lat, lng: c.lng }); });
-    m.on("click", (e) => {
-      if (!live.current.streetView) return;
-      const at = { lat: e.lngLat.lat, lng: e.lngLat.lng };
-      const u = streetViewUrls(at);
+    const showStreetView = (ll: maplibregl.LngLat) => {
+      const u = streetViewUrls({ lat: ll.lat, lng: ll.lng });
       svPopup.current?.remove();
       svPopup.current = new maplibregl.Popup({ closeButton: true, maxWidth: "260px", className: "sv-popup" })
-        .setLngLat(e.lngLat)
+        .setLngLat(ll)
         .setHTML(`<div class="fw-semibold mb-2"><i class="bi bi-person-walking me-1"></i>Street view here</div>
           <a class="btn btn-primary btn-sm w-100 mb-2" href="${u.google}" target="_blank" rel="noopener noreferrer">Open Google Street View</a>
           <a class="btn btn-outline-primary btn-sm w-100" href="${u.mapillary}" target="_blank" rel="noopener noreferrer">Open Mapillary photos</a>
           <div class="small text-muted mt-2">Opens in a new tab. Some streets have no photos yet.</div>`)
         .addTo(m);
+    };
+    m.on("click", (e) => {
+      menu.current?.remove();
+      if (live.current.measuring) {
+        setMeasurePts((pts) => [...pts, { lat: e.lngLat.lat, lng: e.lngLat.lng }]);
+        return;
+      }
+      if (!live.current.streetView) return;
+      showStreetView(e.lngLat);
       live.current.onStreetViewDone?.();
     });
+    // Right-click (or long-press on a phone): what's here, directions, measure, copy, share, street view.
+    const openMenu = (ll: maplibregl.LngLat) => {
+      if (live.current.following || live.current.measuring) return;
+      const at = { lat: ll.lat, lng: ll.lng };
+      menu.current?.remove();
+      const html = `<div class="map-ctx" role="menu" aria-label="Options for this spot">
+        <div class="map-ctx-coords">${fmtCoords(at)}</div>
+        ${CONTEXT_ITEMS.map(([act, icon, label]) => `<button type="button" role="menuitem" data-act="${act}"><i class="bi bi-${icon}"></i>${label}</button>`).join("")}
+      </div>`;
+      const pop = new maplibregl.Popup({ closeButton: false, maxWidth: "250px", className: "ctx-popup", offset: 4 }).setLngLat(ll).setHTML(html).addTo(m);
+      menu.current = pop;
+      pop.getElement().querySelectorAll<HTMLButtonElement>("button[data-act]").forEach((b) => b.addEventListener("click", () => {
+        const act = b.dataset.act!;
+        pop.remove();
+        if (act === "measure") { setMeasurePts([at]); live.current.onMeasuringChange?.(true); }
+        else if (act === "streetview") showStreetView(ll);
+        else live.current.onContext?.(act as ContextAction, at);
+      }));
+      pop.getElement().querySelector<HTMLButtonElement>("button")?.focus();
+    };
+    m.on("contextmenu", (e) => { e.preventDefault(); openMenu(e.lngLat); });
+    let press: number | undefined;
+    m.on("touchstart", (e) => {
+      window.clearTimeout(press);
+      if (e.originalEvent.touches.length !== 1) return;
+      const ll = e.lngLat;
+      press = window.setTimeout(() => openMenu(ll), 650);
+    });
+    (["touchend", "touchcancel", "movestart", "zoomstart"] as const).forEach((ev) => m.on(ev, () => window.clearTimeout(press)));
     m.on("data", (e: any) => { if (e.sourceId === "points" && e.isSourceLoaded) syncMarkers(); });
     m.on("moveend", () => {
       syncMarkers();
+      if (rememberView && !live.current.following) {
+        const c = m.getCenter();
+        try { localStorage.setItem(VIEW_KEY, JSON.stringify({ lat: +c.lat.toFixed(5), lng: +c.lng.toFixed(5), zoom: +m.getZoom().toFixed(2) })); } catch { /* private mode */ }
+      }
       el.current?.classList.toggle("show-labels", m.getZoom() >= 14.5);
       const b = m.getBounds();
       live.current.onViewport([b.getWest(), b.getSouth(), b.getEast(), b.getNorth()], m.getZoom());
     });
     const ro = new ResizeObserver(() => m.resize());
     ro.observe(el.current!);
-    return () => { window.clearTimeout(slow); ro.disconnect(); markers.current.clear(); m.remove(); map.current = null; };
+    return () => { window.clearTimeout(slow); window.clearTimeout(press); ro.disconnect(); markers.current.clear(); m.remove(); map.current = null; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -341,6 +453,11 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
     }
     if (focus) {
       m.easeTo({ center: [focus.lng, focus.lat], zoom: 11.5, bearing: 0, duration: 700 });
+      return;
+    }
+    if (skipFit.current) {
+      // Restored the last map position: don't jump away from it when the first results arrive.
+      if (companies.length) skipFit.current = false;
       return;
     }
     if (!companies.length) return;
@@ -424,9 +541,11 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
     if (!follow) {
       if (following.current) m.easeTo({ pitch: 0, bearing: 0, duration: 600 });
       following.current = false;
+      live.current.following = false;
       return;
     }
     following.current = true;
+    live.current.following = true;
     m.easeTo({
       center: [follow.at.lng, follow.at.lat], zoom: Math.max(m.getZoom(), 16.5), pitch: 50,
       bearing: follow.heading ?? m.getBearing(), duration: 900,
@@ -441,9 +560,54 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
     map.current?.easeTo({ pitch: tilt ? 60 : 0, bearing: tilt ? -17 : 0, duration: 800 });
   }, [tilt]);
 
+  useEffect(() => {
+    const m = map.current;
+    if (m) applyTerrain(m, terrain, terrainShade);
+  }, [terrain, terrainShade]);
+
+  useEffect(() => {
+    if (map.current?.getLayer("heat")) map.current.setPaintProperty("heat", "heatmap-opacity", ["interpolate", ["linear"], ["zoom"], 12, heatOpacity, 15, 0]);
+  }, [heatOpacity]);
+
+  useEffect(() => {
+    el.current?.classList.toggle("measuring", measuring);
+    if (!measuring) { setMeasurePts([]); setMeasureArea(false); }
+    else menu.current?.remove();
+  }, [measuring]);
+
+  useEffect(() => {
+    const pts = measurePts.map((p) => [p.lng, p.lat]);
+    const closed = measureArea && pts.length >= 3;
+    measureData.current = { type: "FeatureCollection", features: [
+      ...(closed ? [{ type: "Feature", geometry: { type: "Polygon", coordinates: [[...pts, pts[0]]] }, properties: {} }] : []),
+      ...(pts.length >= 2 ? [{ type: "Feature", geometry: { type: "LineString", coordinates: closed ? [...pts, pts[0]] : pts }, properties: {} }] : []),
+      ...pts.map((c) => ({ type: "Feature", geometry: { type: "Point", coordinates: c }, properties: {} })),
+    ] };
+    (map.current?.getSource("measure") as GeoJSONSource | undefined)?.setData(measureData.current);
+  }, [measurePts, measureArea]);
+
+  const measureKm = measureArea && measurePts.length >= 3 ? pathKm([...measurePts, measurePts[0]]) : pathKm(measurePts);
+
   return (
     <>
       <div ref={el} className="map-canvas" role="region" aria-label="Map of companies" />
+      {measuring && (
+        <div className="map-measure" role="region" aria-label="Measure distance" aria-live="polite">
+          <div className="d-flex align-items-center gap-2 mb-1">
+            <i className="bi bi-rulers text-warning" aria-hidden="true" />
+            <b className="flex-grow-1">{measurePts.length < 2 ? (measurePts.length ? "Tap the next point" : "Tap the map to start measuring") : fmtLength(measureKm)}</b>
+            <button type="button" className="btn btn-ghost btn-icon btn-sm" onClick={() => onMeasuringChange?.(false)} aria-label="Stop measuring"><i className="bi bi-x-lg" /></button>
+          </div>
+          {measureArea && measurePts.length >= 3 && <div className="small mb-1">Area: <b>{fmtArea(polygonAreaKm2(measurePts))}</b> · perimeter {fmtLength(measureKm)}</div>}
+          {measurePts.length >= 2 && !measureArea && <div className="small text-muted mb-1">{measurePts.length} points · straight-line distance</div>}
+          <div className="d-flex flex-wrap gap-1">
+            <button type="button" className="btn btn-sm btn-outline-secondary" disabled={!measurePts.length} onClick={() => setMeasurePts((p) => p.slice(0, -1))}><i className="bi bi-arrow-counterclockwise me-1" />Undo</button>
+            <button type="button" className="btn btn-sm btn-outline-secondary" disabled={!measurePts.length} onClick={() => setMeasurePts([])}>Clear</button>
+            <button type="button" className={`btn btn-sm ${measureArea ? "btn-primary" : "btn-outline-primary"}`} aria-pressed={measureArea} onClick={() => setMeasureArea(!measureArea)}>
+              <i className="bi bi-pentagon me-1" />Area</button>
+          </div>
+        </div>
+      )}
       {status === "ready" && (
         <button type="button" className="map-coords" title="Map centre: click to copy"
           onClick={() => { navigator.clipboard?.writeText(`${center.lat.toFixed(5)}, ${center.lng.toFixed(5)}`).catch(() => { /* ignore */ }); }}>

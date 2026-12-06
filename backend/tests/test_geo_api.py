@@ -256,3 +256,48 @@ class StopsAndAlongRouteTests(BaseTestCase):
         self.assertLess(rows[0]["along"], rows[1]["along"])
         self.assertEqual(self.client.post(self.url("/geo/along-route/"), {"coordinates": line, "within_km": 50}, format="json").status_code, 400)
         self.assertEqual(self.client.post(self.url("/geo/along-route/"), {"coordinates": [[0, 51], [1, 51]]}, format="json").status_code, 400)
+
+
+class WeatherTests(BaseTestCase):
+    WEATHER = {"current": {"time": "2026-12-06T16:30", "temperature_2m": 27.4, "apparent_temperature": 28.1,
+                           "relative_humidity_2m": 60, "precipitation": 0.0, "weather_code": 2, "wind_speed_10m": 9.5}}
+    AIR = {"current": {"us_aqi": 132, "pm2_5": 48.2, "pm10": 90.1}}
+
+    def setUp(self):
+        super().setUp()
+        from django.core.cache import cache
+        cache.clear()
+
+    def get(self, at="19.076,72.8777"):
+        return self.client.get(self.url("/geo/weather/"), {"at": at})
+
+    def test_off_by_default(self):
+        with mock.patch("urllib.request.urlopen") as m:
+            r = self.get()
+        self.assertEqual(r.json(), {"enabled": False})
+        m.assert_not_called()
+
+    def test_weather_and_air_quality(self):
+        replies = [io.BytesIO(json.dumps(x).encode()) for x in (self.WEATHER, self.AIR)]
+        with self.settings(WEATHER_ENABLED=True), mock.patch("urllib.request.urlopen", side_effect=replies) as m:
+            r = self.get()
+            again = self.get("19.0761,72.8779")  # same ~1 km cell: from cache
+        res = r.json()["result"]
+        self.assertTrue(r.json()["enabled"])
+        self.assertEqual((res["temperature_c"], res["summary"], res["source"]), (27.4, "Partly cloudy", "Open-Meteo"))
+        self.assertEqual(res["air"], {"us_aqi": 132, "label": "Unhealthy for sensitive groups", "pm2_5": 48.2, "pm10": 90.1})
+        self.assertEqual(again.json()["result"], res)
+        self.assertEqual(m.call_count, 2)
+        self.assertIn("latitude=19.08", m.call_args_list[0][0][0].full_url)
+
+    def test_air_quality_outage_still_returns_weather(self):
+        with self.settings(WEATHER_ENABLED=True), mock.patch(
+                "urllib.request.urlopen", side_effect=[io.BytesIO(json.dumps(self.WEATHER).encode()), TimeoutError("slow")]):
+            r = self.get()
+        self.assertIsNone(r.json()["result"]["air"])
+
+    def test_weather_outage_and_validation(self):
+        with self.settings(WEATHER_ENABLED=True):
+            with mock.patch("urllib.request.urlopen", side_effect=TimeoutError("slow")):
+                self.assertEqual(self.get().status_code, 503)
+            self.assertEqual(self.get("51.5,-0.12").status_code, 400)

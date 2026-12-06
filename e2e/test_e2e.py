@@ -621,6 +621,36 @@ def main():
             dctx.close()
         _()
 
+        @step("Map tools: right-click menu, measuring, layers, dropped-pin link and smart search")
+        def _():
+            tctx, t = new_page(browser)
+            t.goto(f"{BASE}/map")
+            canvas = t.locator(".maplibregl-canvas")
+            expect(canvas).to_be_visible(timeout=30000)
+            t.wait_for_timeout(1500)
+            canvas.click(button="right", position={"x": 300, "y": 250})
+            t.get_by_role("menuitem", name="Measure distance from here").click()
+            canvas.click(position={"x": 500, "y": 250})
+            canvas.click(position={"x": 500, "y": 420})
+            measure = t.get_by_role("region", name="Measure distance")
+            expect(measure).to_contain_text(re.compile(r"\d (m|km)"))
+            measure.get_by_role("button", name="Area").click()
+            expect(measure).to_contain_text("Area:")
+            shot(t, "15-map-measure")
+            measure.get_by_role("button", name="Stop measuring").click()
+            t.get_by_role("button", name="Layers").click()
+            layers = t.get_by_role("dialog", name="Map layers")
+            layers.get_by_label("Opportunity heatmap").check()
+            expect(layers.get_by_text("Live traffic")).to_be_visible()          # listed as unavailable, never faked
+            layers.get_by_role("button", name="Close layers").click()
+            t.goto(f"{BASE}/map?at=12.9716,77.5946")                            # shared dropped-pin link
+            expect(t.get_by_role("button", name="Directions")).to_be_visible(timeout=30000)
+            t.get_by_label("Search the map").fill(f"analyst internships in Bengaluru")
+            t.get_by_role("button", name=re.compile("Search internships")).click()
+            expect(t).to_have_url(re.compile(r"/internships\?.*q=analyst.*city="))
+            tctx.close()
+        _()
+
         @step("Mobile layout renders (home + dashboard)")
         def _():
             mctx, m = new_page(browser, mobile=True)

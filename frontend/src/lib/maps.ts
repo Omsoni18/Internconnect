@@ -81,6 +81,10 @@ const SAT_LABELS: string = env.VITE_MAP_SATELLITE_LABELS || "https://server.arcg
 const SAT_ROADS: string = env.VITE_MAP_SATELLITE_ROADS || "https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}";
 const SAT_ATTRIBUTION: string = env.VITE_MAP_SATELLITE_ATTRIBUTION || "Imagery &copy; Esri, Maxar, Earthstar Geographics";
 
+// Elevation for the Terrain layer: Mapzen/Tilezen terrain tiles on AWS Open Data (free, no key).
+export const TERRAIN_TILES: string = env.VITE_MAP_TERRAIN_TILES || "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png";
+export const TERRAIN_ATTRIBUTION = '<a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md" target="_blank" rel="noopener">Terrain: Mapzen, AWS Open Data</a>';
+
 export type MapStyleKey = "streets" | "light" | "dark" | "satellite";
 
 export function styleFor(key: MapStyleKey): string | object {

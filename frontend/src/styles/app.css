@@ -612,3 +612,33 @@ img, video, iframe { max-width: 100%; }
 /* Distance slider in the map filters */
 .map-filters .map-radius { flex: 1 1 auto; min-width: 210px; }
 .map-filters .map-radius .form-range { min-width: 90px; }
+
+/* Right-click / long-press menu */
+.ctx-popup .maplibregl-popup-content { padding: 4px; border-radius: 12px; box-shadow: 0 8px 24px -8px rgba(7, 19, 40, .45); }
+.map-ctx { display: flex; flex-direction: column; min-width: 210px; }
+.map-ctx-coords { padding: 6px 10px 4px; font-size: .72rem; color: var(--ic-muted); font-variant-numeric: tabular-nums; }
+.map-ctx button { border: 0; background: none; text-align: left; padding: 7px 10px; border-radius: 8px; font-size: .85rem; color: var(--ic-ink); display: flex; gap: .55rem; align-items: center; }
+.map-ctx button:hover, .map-ctx button:focus-visible { background: var(--ic-blue-50); outline: none; }
+.map-ctx button i { color: var(--ic-navy-800); width: 1rem; }
+
+/* Measuring tool */
+.map-canvas.measuring .maplibregl-canvas { cursor: crosshair; }
+.map-measure { position: absolute; left: 50%; top: 12px; transform: translateX(-50%); z-index: 4; background: #fff; border-radius: 12px; padding: .55rem .7rem;
+  box-shadow: 0 6px 20px -6px rgba(7, 19, 40, .4); min-width: 250px; max-width: calc(100% - 24px); font-size: .9rem; }
+@media (max-width: 991.98px) { .map-measure { top: auto; bottom: 90px; } }
+
+/* Layers panel */
+.map-layers-panel { position: absolute; top: 60px; right: 12px; z-index: 4; width: 300px; max-height: calc(100% - 80px); overflow-y: auto;
+  background: #fff; border-radius: 14px; padding: .8rem; box-shadow: 0 10px 30px -10px rgba(7, 19, 40, .45); }
+@media (max-width: 991.98px) { .map-layers-panel { top: auto; bottom: 70px; right: 60px; width: min(300px, calc(100% - 80px)); max-height: 60vh; } }
+.map-layer-item { padding: .55rem 0; border-top: 1px solid var(--ic-grey-200); }
+.map-layer-item.is-off { color: var(--ic-muted); }
+.map-heat-legend { display: flex; align-items: center; gap: .4rem; font-size: .7rem; color: var(--ic-muted); margin-top: .3rem; }
+.map-heat-legend i { flex: 1; height: 8px; border-radius: 4px; background: linear-gradient(90deg, #7aa2d9, #f6c26b, #f08a24, #e5383b); }
+.map-legend-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; border: 1.5px solid #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.15); vertical-align: -1px; }
+
+/* Weather card */
+.map-weather { margin: .6rem 0; padding: .55rem .7rem; border-radius: 10px; background: var(--ic-blue-50); }
+
+/* Smart search suggestion */
+.map-suggest .map-smart { background: #fff8f0; border-bottom: 1px solid var(--ic-grey-200); }

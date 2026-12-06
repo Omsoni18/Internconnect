@@ -15,12 +15,14 @@ Status labels:
 - **Done:** zoom, pan, rotate and compass (NavigationControl), full screen, scale bar, and current location with clear permission-denied messages.
 - **Done:** map/list toggle, mobile bottom sheet, desktop sidebar plus map, custom company pins with logo and open-roles badge, clustering, selected pin state, preview panel, loading/slow/failed states and empty list states.
 - **Done:** results follow the map viewport (OpenStreetMap offices loaded by bounds).
-- **Phase 2:** a coordinate display (map centre, click to copy).
+- **Done:** a coordinate display (map centre, click to copy).
+- **Done (Phase 6):** right-click / long-press menu (What's here, Directions to here, Search around here, Measure, Copy coordinates, Share this location, Street view), `?at=lat,lng` share links, and the last map position restored on the device.
 
 ### Layers
 - **Done:** Standard, Light, Dark and Satellite (hybrid, with roads), 3D tilt with buildings, company pins and other offices (OSM places).
 - **Phase 2:** an opportunity heatmap, weighted by open internships and jobs.
-- **Unavailable:** terrain (needs an elevation tile source), transit lines (no GTFS for India), cycling layer (no cycle-tile source) and live traffic (no traffic provider).
+- **Done (Phase 6):** a Layers panel with descriptions, legends and opacity: opportunity heatmap and Terrain (hill shading + 3D relief from Mapzen terrain tiles on AWS Open Data, free, no key).
+- **Unavailable:** transit lines (no GTFS for India), cycling layer (no cycle-tile source) and live traffic (no traffic provider). The Layers panel lists them as not available.
 
 ### Search
 - **Done:**
@@ -86,7 +88,8 @@ Status labels:
 
 ### Advanced
 - **Done:** satellite and 3D buildings. Street-level imagery opens Google Street View or Mapillary through a link.
-- **Missing:** distance measurement, and a QR code for company locations.
+- **Done (Phase 6):** distance and area measurement (tap points; Undo, Clear, Area).
+- **Missing:** a QR code for company locations.
 - **Unavailable until configured:** weather and air quality (need an API key), offline maps, AI natural-language search, and in-map street view (needs a Mapillary token).
 
 ## Phases (all in pull request #11)
@@ -107,10 +110,18 @@ Status labels:
    - the per-topic ratings already existed
 5. **Routing extras (done):** up to 3 stops (one route, since OSRM has no alternatives with stops) and companies hiring along a route (PostGIS on the route line, 0.5–5 km).
 
+6. **Map tools and smart search (done):**
+   - right-click / long-press menu, dropped pins named from the nearest address, `?at=` share links, last map position remembered
+   - measuring tool: distance (great-circle) and area
+   - Layers panel: heatmap with opacity and legend, Terrain with shading, nearby-place legend, unavailable layers explained
+   - smart search in the map box: "paid pharmacy internships in Vadodara", "Python internships within 10 km", "marketing jobs for freshers near me". A rule-based parser turns the sentence into the Internships/Jobs page filters, so every result comes from the database. No AI service is called.
+   - voice search where the browser supports it (Chrome, Edge); the site's Permissions-Policy now allows the microphone for this site only
+   - weather and air quality card (Open-Meteo) on a selected company, place or dropped pin. Off until `WEATHER_ENABLED=True`: Open-Meteo's free API is for non-commercial use; a commercial site needs their paid plan or a self-hosted Open-Meteo (`WEATHER_URL`, `AIR_QUALITY_URL`).
+
 ### Still unavailable (no provider configured; never faked)
 - **Routing:** transit directions, live traffic, and avoiding tolls, highways or ferries.
 - **Map layers:** terrain and cycling/transit layers.
-- **Other data services:** weather and air quality, offline maps, AI natural-language search, and in-map street view (needs a Mapillary token).
+- **Other data services:** offline maps, an AI model for open-ended questions (smart search covers filter-style requests), and in-map street view (needs a Mapillary token). Weather is built but off until switched on (see Phase 6).
 - **Live location sharing:** not built. It needs a consent and expiry design first.
 
 ### Known data limits

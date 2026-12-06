@@ -114,6 +114,7 @@ urlpatterns = [
     path("geo/route/", geo.route),
     path("geo/reverse/", geo.reverse),
     path("geo/boundary/", geo.boundary),
+    path("geo/weather/", geo.weather),
     path("geo/along-route/", along_route.along_route),
     path("geo/places/", places.search),
     path("geo/places/<int:pk>/", places.detail),
