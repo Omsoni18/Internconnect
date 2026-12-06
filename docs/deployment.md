@@ -111,11 +111,13 @@ If you don't want Vercel to proxy the API, set `VITE_API_URL=https://<api-host>`
 | `USE_S3`, `AWS_*` | | Upload storage |
 | `GOOGLE_OAUTH_CLIENT_ID` | `…apps.googleusercontent.com` | Optional |
 | `SMS_BACKEND`, `TWILIO_*` / `MSG91_*` | | Optional; needed for phone login |
+| `WEATHER_ENABLED` | `True` | Optional; weather and air quality on the map (Open-Meteo). Free API is non-commercial only. `WEATHER_URL` / `AIR_QUALITY_URL` point to a paid or self-hosted Open-Meteo |
 
 **Companies map (`/map`):** open-source stack only, no Google services. Details and provider swaps are in [maps.md](maps.md).
 - *Database:* the `core.0004_postgis` migration runs `CREATE EXTENSION postgis`. Neon, Render Postgres, Railway and Supabase allow this for the database owner. On a self-managed server, run it once as a superuser.
 - *Map tiles:* OpenFreeMap (Standard / Light / Dark) and Esri imagery (Satellite), overridable with `VITE_MAP_STYLE_*` and `VITE_MAP_SATELLITE_*` in Vercel.
 - *Search, reverse geocoding and routes:* Photon and FOSSGIS OSRM through the API (`/api/v1/geo/search|reverse|route/`), cached and rate-limited by `THROTTLE_GEO`. Set `GEOCODER_URL`, `REVERSE_GEOCODER_URL` and `ROUTER_URL` to your own servers before real traffic.
+- *Terrain layer:* elevation tiles from Mapzen/Tilezen on AWS Open Data, loaded by the browser (no key). Set `VITE_MAP_TERRAIN_TILES` on Vercel to use another Terrarium-encoded source.
 - *Real offices:* `IMPORT_OSM_CITIES=all` on the first boot (free plan) or `python manage.py import_osm_places --all-cities` imports OpenStreetMap offices (ODbL) shown as "Not on InternConnect yet".
 
 **Security add-ons:** Cloudflare Turnstile (`TURNSTILE_SITE_KEY` + `TURNSTILE_SECRET_KEY`, both or neither) and object storage (Backblaze B2 in production, or R2) work on the current `.vercel.app` / `.onrender.com` addresses; WAF, DNS and cache rules need a custom domain. All are covered in [cloudflare.md](cloudflare.md). `GET /api/v1/status/data/` shows whether Turnstile is on and which storage is in use.

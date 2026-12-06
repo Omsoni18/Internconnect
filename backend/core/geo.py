@@ -380,3 +380,61 @@ def boundary(request):
     key = reverse_url + "|" + _norm(name)
     result = _cached(key, 60 * 60 * 24 * 30, run)
     return Response({"result": result, "approx_km": None if result else APPROX_AREA_KM[kind]})
+
+
+# ------------------------------------------------------------------ weather and air quality
+
+# WMO weather interpretation codes (as used by Open-Meteo).
+WEATHER_CODES = {0: "Clear sky", 1: "Mainly clear", 2: "Partly cloudy", 3: "Overcast", 45: "Fog", 48: "Fog",
+                 51: "Light drizzle", 53: "Drizzle", 55: "Heavy drizzle", 56: "Freezing drizzle", 57: "Freezing drizzle",
+                 61: "Light rain", 63: "Rain", 65: "Heavy rain", 66: "Freezing rain", 67: "Freezing rain",
+                 71: "Light snow", 73: "Snow", 75: "Heavy snow", 77: "Snow grains", 80: "Light showers", 81: "Showers",
+                 82: "Heavy showers", 85: "Snow showers", 86: "Snow showers", 95: "Thunderstorm", 96: "Thunderstorm with hail",
+                 99: "Thunderstorm with hail"}
+
+
+def _aqi_label(aqi):
+    # US AQI bands.
+    for top, label in ((50, "Good"), (100, "Moderate"), (150, "Unhealthy for sensitive groups"), (200, "Unhealthy"),
+                       (300, "Very unhealthy")):
+        if aqi <= top:
+            return label
+    return "Hazardous"
+
+
+@api_view(["GET"])
+@permission_classes([AllowAny])
+@throttle_classes([GeoThrottle])
+def weather(request):
+    """Current weather and air quality at ``at=lat,lng`` from Open-Meteo, cached for 30 minutes.
+
+    ``{"enabled": false}`` when WEATHER_ENABLED is off, so the map shows nothing rather than guessing.
+    Air quality is optional: if that service fails, the weather is still returned.
+    """
+    if not settings.WEATHER_ENABLED:
+        return Response({"enabled": False})
+    lat, lng = _coord(request.query_params.get("at"), "at")
+    lat, lng = round(lat, 2), round(lng, 2)  # ~1 km: shares the cache between nearby requests
+    w_url = f"{settings.WEATHER_URL}?" + urllib.parse.urlencode({
+        "latitude": lat, "longitude": lng, "timezone": "Asia/Kolkata",
+        "current": "temperature_2m,apparent_temperature,relative_humidity_2m,precipitation,weather_code,wind_speed_10m"})
+    a_url = f"{settings.AIR_QUALITY_URL}?" + urllib.parse.urlencode({
+        "latitude": lat, "longitude": lng, "timezone": "Asia/Kolkata", "current": "us_aqi,pm2_5,pm10"})
+
+    def run():
+        cur = (_fetch(w_url) or {}).get("current") or {}
+        if "temperature_2m" not in cur:
+            raise GeoUnavailable()
+        out = {"time": cur.get("time"), "temperature_c": cur.get("temperature_2m"), "feels_like_c": cur.get("apparent_temperature"),
+               "humidity": cur.get("relative_humidity_2m"), "precipitation_mm": cur.get("precipitation"),
+               "wind_kmh": cur.get("wind_speed_10m"), "code": cur.get("weather_code"),
+               "summary": WEATHER_CODES.get(cur.get("weather_code"), ""), "air": None, "source": "Open-Meteo"}
+        try:
+            air = (_fetch(a_url) or {}).get("current") or {}
+            if air.get("us_aqi") is not None:
+                out["air"] = {"us_aqi": air["us_aqi"], "label": _aqi_label(air["us_aqi"]), "pm2_5": air.get("pm2_5"), "pm10": air.get("pm10")}
+        except GeoUnavailable:
+            pass
+        return out
+
+    return Response({"enabled": True, "result": _cached(w_url, 30 * 60, run)})

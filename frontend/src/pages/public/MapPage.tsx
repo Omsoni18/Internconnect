@@ -1,7 +1,9 @@
 import PlaceField from "../../components/PlaceField";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Link } from "react-router-dom";
-import { AMENITY_STYLE, ExploreMap, type Amenity, type SearchArea } from "../../components/MapView";
+import { Link, useNavigate } from "react-router-dom";
+import { AMENITY_STYLE, ExploreMap, savedMapView, type Amenity, type ContextAction, type SearchArea } from "../../components/MapView";
+import { fmtCoords } from "../../lib/measure";
+import { describeSmartQuery, looksLikeSmartQuery, parseSmartQuery, smartQueryParams, type SmartQuery } from "../../lib/smartSearch";
 import { addRecent, clearRecent, loadRecent, type RecentSearch } from "../../lib/recent";
 import NavigationPanel, { type NavFix } from "../../components/NavigationPanel";
 import SaveMenu from "../../components/SaveMenu";
@@ -89,9 +91,98 @@ function useGeoSearch(q: string, near: LatLng | null) {
   return results;
 }
 
-function MapControls({ styleKey, setStyleKey, tilt, setTilt, onReset, streetView, setStreetView, heatmap, setHeatmap }: {
+type LayerState = { heatmap: boolean; heatOpacity: number; terrain: boolean; terrainShade: number };
+
+/** Weather and air quality at a spot (Open-Meteo), shown only when the server has it switched on. */
+function WeatherCard({ at }: { at: LatLng }) {
+  const key = `${at.lat.toFixed(2)},${at.lng.toFixed(2)}`;
+  const [w, setW] = useState<any>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let live = true;
+    setW(null); setFailed(false);
+    api<{ enabled: boolean; result?: any }>("/geo/weather/", { params: { at: key } })
+      .then((r) => { if (live) setW(r.enabled ? r.result : false); })
+      .catch(() => { if (live) setFailed(true); });
+    return () => { live = false; };
+  }, [key]);
+  if (w === false) return null;
+  if (failed) return <div className="map-weather small text-muted"><i className="bi bi-cloud-slash me-1" />Weather is unavailable right now.</div>;
+  if (!w) return null;
+  const t = w.time ? new Date(`${w.time}+05:30`).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" }) : "";
+  return (
+    <div className="map-weather" aria-label="Weather here">
+      <div className="d-flex align-items-center gap-2">
+        <i className="bi bi-cloud-sun fs-4 text-warning" aria-hidden="true" />
+        <div className="flex-grow-1">
+          <b>{Math.round(w.temperature_c)}°C</b> <span className="text-muted">{w.summary}</span>
+          <div className="small text-muted">Feels {Math.round(w.feels_like_c)}°C · humidity {w.humidity}% · wind {Math.round(w.wind_kmh)} km/h{w.precipitation_mm ? ` · rain ${w.precipitation_mm} mm` : ""}</div>
+        </div>
+      </div>
+      {w.air && <div className="small mt-1"><i className="bi bi-wind me-1" />Air quality: <b>{w.air.us_aqi}</b> ({w.air.label}){w.air.pm2_5 != null ? ` · PM2.5 ${w.air.pm2_5}` : ""}</div>}
+      <div className="small text-muted mt-1">Open-Meteo{t ? ` · at ${t}` : ""}</div>
+    </div>
+  );
+}
+
+const UNAVAILABLE_LAYERS: [string, string, string][] = [
+  ["stoplights", "Live traffic", "No traffic data provider is set up. Route times are typical, not live."],
+  ["bus-front", "Public transport", "No timetable (GTFS) data for India is set up yet. Stations show under Nearby."],
+  ["bicycle", "Cycling routes", "No cycling map source is set up. Bike directions still work."],
+];
+
+function LayersPanel({ layers, setLayers, onClose }: { layers: LayerState; setLayers: (l: LayerState) => void; onClose: () => void }) {
+  const set = (patch: Partial<LayerState>) => setLayers({ ...layers, ...patch });
+  return (
+    <div className="map-layers-panel" role="dialog" aria-label="Map layers">
+      <div className="d-flex align-items-center mb-2">
+        <b className="flex-grow-1">Map layers</b>
+        <button type="button" className="btn btn-ghost btn-icon btn-sm" onClick={onClose} aria-label="Close layers"><i className="bi bi-x-lg" /></button>
+      </div>
+      <div className="map-layer-item">
+        <div className="form-check form-switch mb-0">
+          <input className="form-check-input" type="checkbox" role="switch" id="lyr-heat" checked={layers.heatmap} onChange={(e) => set({ heatmap: e.target.checked })} />
+          <label className="form-check-label fw-semibold" htmlFor="lyr-heat">Opportunity heatmap</label>
+        </div>
+        <div className="small text-muted">Where open internships and jobs are, weighted by how many are open.</div>
+        <div className="map-heat-legend" aria-hidden="true"><span>Fewer</span><i /><span>More</span></div>
+        {layers.heatmap && (
+          <label className="small d-flex align-items-center gap-2 mt-1">Opacity
+            <input type="range" className="form-range" min={0.2} max={1} step={0.05} value={layers.heatOpacity} onChange={(e) => set({ heatOpacity: Number(e.target.value) })} aria-label="Heatmap opacity" />
+          </label>
+        )}
+      </div>
+      <div className="map-layer-item">
+        <div className="form-check form-switch mb-0">
+          <input className="form-check-input" type="checkbox" role="switch" id="lyr-terrain" checked={layers.terrain} onChange={(e) => set({ terrain: e.target.checked })} />
+          <label className="form-check-label fw-semibold" htmlFor="lyr-terrain">Terrain</label>
+        </div>
+        <div className="small text-muted">Hills and valleys. Turn on 3D to see the relief. Elevation: Mapzen terrain tiles (AWS Open Data).</div>
+        {layers.terrain && (
+          <label className="small d-flex align-items-center gap-2 mt-1">Shading
+            <input type="range" className="form-range" min={0.1} max={1} step={0.05} value={layers.terrainShade} onChange={(e) => set({ terrainShade: Number(e.target.value) })} aria-label="Terrain shading" />
+          </label>
+        )}
+      </div>
+      <div className="map-layer-item">
+        <div className="fw-semibold">Nearby places</div>
+        <div className="small text-muted mb-1">Turn these on with the Nearby buttons in the side panel. From OpenStreetMap.</div>
+        <div className="d-flex flex-wrap gap-2 small">
+          {Object.values(AMENITY_STYLE).map((st) => <span key={st.label}><i className="map-legend-dot" style={{ background: st.color }} />{st.label}</span>)}
+        </div>
+      </div>
+      <div className="small text-muted fw-semibold mt-2 mb-1">Not available yet</div>
+      {UNAVAILABLE_LAYERS.map(([icon, name, why]) => (
+        <div key={name} className="map-layer-item is-off"><i className={`bi bi-${icon} me-1`} /><b>{name}</b><div className="small text-muted">{why}</div></div>
+      ))}
+    </div>
+  );
+}
+
+function MapControls({ styleKey, setStyleKey, tilt, setTilt, onReset, streetView, setStreetView, layersOpen, setLayersOpen, layersOn, measuring, setMeasuring }: {
   styleKey: MapStyleKey; setStyleKey: (s: MapStyleKey) => void; tilt: boolean; setTilt: (b: boolean) => void; onReset: () => void;
-  streetView: boolean; setStreetView: (b: boolean) => void; heatmap: boolean; setHeatmap: (b: boolean) => void;
+  streetView: boolean; setStreetView: (b: boolean) => void; layersOpen: boolean; setLayersOpen: (b: boolean) => void; layersOn: boolean;
+  measuring: boolean; setMeasuring: (b: boolean) => void;
 }) {
   const opts: { key: MapStyleKey; label: string; icon: string }[] = [
     { key: "streets", label: "Standard", icon: "map" },
@@ -109,9 +200,13 @@ function MapControls({ styleKey, setStyleKey, tilt, setTilt, onReset, streetView
       <button type="button" className={tilt ? "active" : ""} aria-pressed={tilt} onClick={() => setTilt(!tilt)} title="Tilt the map to see 3D buildings">
         <i className="bi bi-badge-3d" /><span>3D</span>
       </button>
-      <button type="button" className={heatmap ? "active" : ""} aria-pressed={heatmap} onClick={() => setHeatmap(!heatmap)}
-        title="Heatmap of open internships and jobs">
-        <i className="bi bi-fire" /><span>Heatmap</span>
+      <button type="button" className={layersOpen || layersOn ? "active" : ""} aria-expanded={layersOpen} onClick={() => setLayersOpen(!layersOpen)}
+        title="Layers: heatmap, terrain and more">
+        <i className="bi bi-layers" /><span>Layers</span>
+      </button>
+      <button type="button" className={measuring ? "active" : ""} aria-pressed={measuring} onClick={() => setMeasuring(!measuring)}
+        title="Measure distance or area: tap points on the map">
+        <i className="bi bi-rulers" /><span>Measure</span>
       </button>
       <button type="button" className={streetView ? "active" : ""} aria-pressed={streetView} onClick={() => setStreetView(!streetView)}
         title="Street view: tap a street on the map to see photos of it">
@@ -196,6 +291,7 @@ function CompanyPanel({ c, origin, onClose, onRoute }: { c: MapCompany; origin: 
         <button type="button" className="btn btn-ghost btn-icon" onClick={onClose} aria-label="Close"><i className="bi bi-x-lg" /></button>
       </div>
       <ActionBar target={c} onRoute={onRoute} share={`/map?company=${c.slug}`} />
+      {c.location.precise && <WeatherCard at={c.location} />}
       <div className="mb-3"><SaveMenu target={{ kind: "company", company: c.slug, label: c.name }} /></div>
       {c.photos.length > 0 && (
         <div className="map-photos" aria-label="Photos">{c.photos.map((u, i) => <img key={i} src={mediaUrl(u)} alt="" loading="lazy" />)}</div>
@@ -251,6 +347,7 @@ function PlacePanel({ base, origin, onClose, onRoute }: { base: MapPlace; origin
         <button type="button" className="btn btn-ghost btn-icon" onClick={onClose} aria-label="Close"><i className="bi bi-x-lg" /></button>
       </div>
       <ActionBar target={p} onRoute={onRoute} />
+      <WeatherCard at={p.location} />
       <div className="mb-3"><SaveMenu target={{ kind: "place", label: p.name, lat: p.location.lat, lng: p.location.lng }} /></div>
       {/^[0-9a-f-]{36}$/.test(p.id) && <div className="mb-3"><SuggestEdit about={{ place: p.id, name: p.name }} /></div>}
       <div className="small d-grid gap-1">
@@ -566,7 +663,12 @@ export default function MapPage() {
   const [area, setArea] = useState<SearchArea | null>(null);
   const [showBorder, setShowBorder] = useState(true);
   const [streetView, setStreetView] = useState(false);
-  const [heatmap, setHeatmap] = useState(false);
+  const [layers, setLayers] = useState<LayerState>({ heatmap: false, heatOpacity: 0.75, terrain: false, terrainShade: 0.5 });
+  const [layersOpen, setLayersOpen] = useState(false);
+  const [measuring, setMeasuring] = useState(false);
+  const navigate = useNavigate();
+  // Reopen where the user left the map, unless the link asks for something specific.
+  const [initialView] = useState(() => (["q", "category", "company", "place", "dir", "at", "hiring", "kind", "radius"].some((k) => query[k]) ? null : savedMapView()));
   // A student's saved Home / College, as one-tap starting points.
   const auth = useAuth();
   const [myPlaces, setMyPlaces] = useState<{ label: string; icon: string; at: LatLng }[]>([]);
@@ -690,6 +792,91 @@ export default function MapPage() {
     update({ radius: km }, false);
   };
 
+  // A dropped pin (right-click / long-press menu, or a shared ?at= link): named from the nearest address.
+  const dropPin = async (at: LatLng, then?: "route") => {
+    const id = `geo:${at.lat.toFixed(6)},${at.lng.toFixed(6)}`;
+    const pin = (name: string, address: string) => setSearched({ id, name, kind: "search", category: null, category_slug: null, city_name: address,
+      address, location: { lat: at.lat, lng: at.lng, precise: true } });
+    pin("Dropped pin", fmtCoords(at));
+    update({ place: id, company: "", q: "", at: "", ...noRoute }, false);
+    if (then === "route") setRouting(true);
+    try {
+      const r = await api<{ result: { name: string; label: string } | null }>("/geo/reverse/", { params: { at: `${at.lat},${at.lng}` } });
+      if (r.result) pin(r.result.name || "Dropped pin", [r.result.label, fmtCoords(at)].filter(Boolean).join(" · "));
+    } catch { /* coordinates are enough */ }
+  };
+  const shareUrl = (at: LatLng) => `${window.location.origin}/map?at=${at.lat.toFixed(6)},${at.lng.toFixed(6)}`;
+  const onContext = async (action: ContextAction, at: LatLng) => {
+    if (action === "copy") {
+      try { await navigator.clipboard.writeText(fmtCoords(at)); toast(`Copied ${fmtCoords(at)}`); } catch { toast(fmtCoords(at)); }
+    } else if (action === "share") {
+      const url = shareUrl(at);
+      if (navigator.share) { navigator.share({ title: "Location on InternConnect", url }).catch(() => { /* cancelled */ }); }
+      else { try { await navigator.clipboard.writeText(url); toast("Link to this spot copied."); } catch { toast(url); } }
+    } else if (action === "nearby") {
+      setOrigin({ label: "this spot", at });
+      setArea({ label: "Chosen spot", at, outline: null, bbox: null, pin: true, approxKm: null });
+      if (!radius) update({ radius: "5" }, false);
+    } else {
+      dropPin(at, action === "directions" ? "route" : undefined);
+    }
+  };
+  const sharedAt = useRef(query.at ? String(query.at) : "");
+  useEffect(() => {
+    if (!sharedAt.current) return;
+    const [la, ln] = sharedAt.current.split(",").map(Number);
+    sharedAt.current = "";
+    if (Number.isFinite(la) && Number.isFinite(ln) && Math.abs(la) <= 90 && Math.abs(ln) <= 180) {
+      dropPin({ lat: la, lng: ln });
+    }
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Smart search: "paid pharmacy internships in Vadodara" -> the Internships page with those filters.
+  const smart: SmartQuery | null = focus && looksLikeSmartQuery(q) ? parseSmartQuery(q, meta?.categories || []) : null;
+  const [smartBusy, setSmartBusy] = useState(false);
+  const runSmart = async (s: SmartQuery) => {
+    setSmartBusy(true);
+    try {
+      const sp = new URLSearchParams();
+      Object.entries(smartQueryParams(s)).forEach(([k, v]) => ([] as string[]).concat(v).forEach((x) => sp.append(k, x)));
+      if (s.place) {
+        const state = (meta?.states || []).find((st) => st.toLowerCase() === s.place.toLowerCase());
+        if (state) sp.set("state", state);
+        else {
+          const r = await api<{ results: { id: number; name: string }[] }>("/geo/places/", { params: { q: s.place, limit: "1" } });
+          const hit = r.results[0];
+          if (!hit) { toast(`Couldn't find a place called ${s.place}.`, "danger"); return; }
+          if (s.placeMode === "in" && !s.distance) sp.set("city", String(hit.id));
+          else { sp.set("near", String(hit.id)); if (!sp.get("distance")) sp.set("distance", "25"); }
+        }
+      } else if (s.nearMe) {
+        const p = me || (await locateMe().catch((e) => { toast(`${e.message} Add a city to your search instead.`, "danger"); return null; }));
+        if (!p) return;
+        sp.set("near_point", `${p.lat.toFixed(3)},${p.lng.toFixed(3)}`);
+        if (!sp.get("distance")) sp.set("distance", "25");
+        sp.set("sort", "distance");
+      }
+      navigate(`${s.kind === "job" ? "/jobs" : "/internships"}?${sp.toString()}`);
+    } catch { toast("Couldn't run that search. Try again.", "danger"); }
+    finally { setSmartBusy(false); }
+  };
+
+  // Voice search (browsers with speech recognition, e.g. Chrome and Edge).
+  const SpeechRec: any = typeof window !== "undefined" ? (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition : null;
+  const [listening, setListening] = useState(false);
+  const voice = () => {
+    if (!SpeechRec || listening) return;
+    const rec = new SpeechRec();
+    rec.lang = "en-IN";
+    rec.interimResults = false;
+    rec.maxAlternatives = 1;
+    rec.onresult = (e: any) => { const text = e.results?.[0]?.[0]?.transcript || ""; if (text) { setQ(text); setFocus(true); } };
+    rec.onerror = (e: any) => { if (e.error === "not-allowed") toast("Allow the microphone to search by voice.", "danger"); };
+    rec.onend = () => setListening(false);
+    setListening(true);
+    try { rec.start(); } catch { setListening(false); }
+  };
+
   // Address / area search result -> temporary pin, selected.
   const goTo = (r: GeoResult) => {
     const id = `geo:${r.lat},${r.lng}`;
@@ -719,6 +906,7 @@ export default function MapPage() {
           <button type="button" className="btn btn-ghost btn-icon" onClick={() => { setSearched(null); select(null); }} aria-label="Close"><i className="bi bi-x-lg" /></button>
         </div>
         <ActionBar target={selPlace} onRoute={() => setRouting(true)} />
+        <WeatherCard at={selPlace.location} />
         <p className="small text-muted mb-0">Move or zoom the map to see verified companies and other offices around here.</p>
       </div>
     );
@@ -736,7 +924,14 @@ export default function MapPage() {
             <div className="input-group">
               <span className="input-group-text bg-white"><i className="bi bi-search" /></span>
               <input className="form-control" type="search" value={q} onChange={(e) => setQ(e.target.value)} onFocus={() => setFocus(true)}
-                onBlur={() => setTimeout(() => setFocus(false), 200)} placeholder="Search companies, areas or addresses" aria-label="Search the map" />
+                onBlur={() => setTimeout(() => setFocus(false), 200)} placeholder="Search companies, areas, or “paid internships near me”" aria-label="Search the map"
+                onKeyDown={(e) => { if (e.key === "Enter" && smart) { e.preventDefault(); runSmart(smart); } }} />
+              {SpeechRec && (
+                <button type="button" className={`btn ${listening ? "btn-danger" : "btn-outline-secondary"} bg-white`} onClick={voice}
+                  aria-label={listening ? "Listening…" : "Search by voice"} title="Search by voice" style={listening ? { color: "#fff" } : undefined}>
+                  <i className={`bi bi-${listening ? "mic-fill" : "mic"}`} />
+                </button>
+              )}
             </div>
             {focus && !q.trim() && recent.length > 0 && (
               <div className="map-suggest" aria-label="Recent searches">
@@ -751,8 +946,14 @@ export default function MapPage() {
                 ))}
               </div>
             )}
-            {focus && (matching.length > 0 || geoResults.length > 0) && (
+            {focus && (smart || matching.length > 0 || geoResults.length > 0) && (
               <div className="map-suggest">
+                {smart && (
+                  <button type="button" className="map-smart" onMouseDown={(e) => e.preventDefault()} onClick={() => runSmart(smart)} disabled={smartBusy}>
+                    {smartBusy ? <span className="spinner-border spinner-border-sm" /> : <i className="bi bi-stars text-primary" />}
+                    <span><b>Search {smart.kind === "job" ? "jobs" : "internships"}</b><small className="d-block text-muted">{describeSmartQuery(smart)}</small></span>
+                  </button>
+                )}
                 {matching.map((c) => (
                   <button type="button" key={c.id} onMouseDown={(e) => e.preventDefault()} onClick={() => { setFocus(false); select({ kind: "company", id: c.id }); }}>
                     <i className="bi bi-patch-check-fill text-warning" /><span><b>{c.name}</b><small className="d-block text-muted">{c.city_name}</small></span>
@@ -856,13 +1057,17 @@ export default function MapPage() {
           companies={companies} places={allPlaces} selection={selection} me={me} route={route} styleKey={styleKey} tilt={tilt}
           circle={origin && radius ? { at: origin.at, km: radius } : null} focus={origin?.at || null} area={area && !showBorder ? { ...area, outline: null, approxKm: null } : area}
           streetView={streetView} onStreetViewDone={() => setStreetView(false)} follow={fix}
-          amenities={amenities} onAmenity={openAmenity} heatmap={heatmap}
+          amenities={amenities} onAmenity={openAmenity} heatmap={layers.heatmap} heatOpacity={layers.heatOpacity}
+          terrain={layers.terrain} terrainShade={layers.terrainShade} measuring={measuring} onMeasuringChange={setMeasuring}
+          onContext={onContext} initialView={initialView} rememberView
           onSelect={(s) => select(s)} onViewport={onViewport}
           fitKey={`${params.q}|${params.category}|${params.hiring}|${params.kind}|${!!data}|${origin ? `${origin.at.lat},${origin.at.lng}` : ""}|${radius}|${resetN}`}
         />
         <MapControls styleKey={styleKey} setStyleKey={setStyleKey} tilt={tilt} setTilt={setTilt} onReset={() => { setTilt(false); setResetN((n) => n + 1); }}
-          heatmap={heatmap} setHeatmap={setHeatmap}
-          streetView={streetView} setStreetView={(on) => { setStreetView(on); if (on) toast("Tap a street on the map to see street view there."); }} />
+          layersOpen={layersOpen} setLayersOpen={setLayersOpen} layersOn={layers.heatmap || layers.terrain}
+          measuring={measuring} setMeasuring={(on) => { setMeasuring(on); if (on) { setStreetView(false); toast("Tap points on the map to measure. Tap Area to measure a shape."); } }}
+          streetView={streetView} setStreetView={(on) => { setStreetView(on); if (on) { setMeasuring(false); toast("Tap a street on the map to see street view there."); } }} />
+        {layersOpen && <LayersPanel layers={layers} setLayers={setLayers} onClose={() => setLayersOpen(false)} />}
         {!panel && (
           <button type="button" className="map-view-toggle" onClick={() => setSheetOpen(!sheetOpen)} aria-pressed={sheetOpen}>
             <i className={`bi bi-${sheetOpen ? "map" : "list-ul"} me-1`} />{sheetOpen ? "Map view" : "List view"}

@@ -132,6 +132,7 @@ def data_status(request):
         "version": (os.environ.get("RENDER_GIT_COMMIT") or "")[:7] or None,
         # Which Cloudflare features are on (no secrets, just yes/no and the last bucket check).
         "turnstile": turnstile.enabled(),
+        "weather": settings.WEATHER_ENABLED,
         "storage": {"backend": "s3" if settings.USE_S3 else "local disk",
                     "check": notes.get("storage-check")},
     })
