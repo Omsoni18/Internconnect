@@ -297,6 +297,8 @@ def reverse(request):
 
 # Nominatim "zoom" = the address level of the area containing a point (OpenStreetMap admin levels).
 BOUNDARY_ZOOM = {"state": 5, "district": 8, "city": 10, "town": 12, "village": 14, "locality": 14}
+# When OpenStreetMap has no border at all, the map draws a circle of about this size, marked approximate.
+APPROX_AREA_KM = {"state": None, "district": 30, "city": 10, "town": 4, "village": 1.5, "locality": 1.5}
 
 
 def _nominatim(url):
@@ -309,34 +311,72 @@ def _nominatim(url):
     return _fetch(url)
 
 
+def _norm(name):
+    return "".join(ch for ch in (name or "").lower() if ch.isalnum())
+
+
+def _same_place(a, b):
+    """'Kurla West' vs 'Kurla', 'Navi Mumbai' vs 'Navi Mumbai Municipal Corporation'."""
+    a, b = _norm(a), _norm(b)
+    return bool(a and b) and (a == b or a.startswith(b) or b.startswith(a))
+
+
+def _area(data):
+    geom = data.get("geojson") or {}
+    if geom.get("type") not in ("Polygon", "MultiPolygon"):
+        return None
+    try:
+        s, n, w, e = (float(x) for x in data["boundingbox"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    return {"name": data.get("name") or data.get("display_name", "").split(",")[0],
+            "label": data.get("display_name", ""), "type": data.get("addresstype") or data.get("type") or "",
+            "bbox": [w, s, e, n], "geometry": geom}
+
+
+def _contains(area, lat, lng, slack=0.02):
+    w, s, e, n = area["bbox"]
+    return w - slack <= lng <= e + slack and s - slack <= lat <= n + slack
+
+
 @api_view(["GET"])
 @permission_classes([AllowAny])
 @throttle_classes([GeoThrottle])
 def boundary(request):
     """Outline (GeoJSON polygon) of the city, town, village, district or state at a point.
 
-    ``at=lat,lng`` plus ``kind`` (city, town, village, locality, district, state). Answers
-    ``{"result": null}`` when OpenStreetMap only has a point for that place (common for villages).
+    ``at=lat,lng`` plus ``kind`` (city, town, village, locality, district, state) and, ideally, the
+    searched ``name``. The border comes from OpenStreetMap (Nominatim): first the area of that level
+    around the point; if that is missing or is a different place (a neighbouring suburb, the whole
+    tehsil), the named place itself near the point. ``result`` is null when OpenStreetMap only has a
+    point for the place; ``approx_km`` then says how big an approximate circle the map should draw.
     """
     lat, lng = _coord(request.query_params.get("at"), "at")
     kind = (request.query_params.get("kind") or "city").lower()
     if kind not in BOUNDARY_ZOOM:
         raise ValidationError({"kind": f"Use one of: {', '.join(BOUNDARY_ZOOM)}."})
-    params = {"lat": lat, "lon": lng, "zoom": BOUNDARY_ZOOM[kind], "format": "jsonv2", "polygon_geojson": 1,
-              "polygon_threshold": 0.0008, "accept-language": "en"}
-    url = f"{settings.BOUNDARY_URL.rstrip('/')}/reverse?{urllib.parse.urlencode(params)}"
+    name = (request.query_params.get("name") or "").strip()[:120]
+    base = settings.BOUNDARY_URL.rstrip("/")
+    common = {"format": "jsonv2", "polygon_geojson": 1, "polygon_threshold": 0.0008, "accept-language": "en"}
+    reverse_url = f"{base}/reverse?{urllib.parse.urlencode({'lat': lat, 'lon': lng, 'zoom': BOUNDARY_ZOOM[kind], **common})}"
+    d = 0.25 if kind in ("city", "district", "state") else 0.1
+    search_url = f"{base}/search?" + urllib.parse.urlencode({
+        "q": name, "countrycodes": "in", "limit": 5, "bounded": 1,
+        "viewbox": f"{lng - d},{lat + d},{lng + d},{lat - d}", **common})
 
     def run():
-        data = _nominatim(url)
-        geom = data.get("geojson") or {}
-        if geom.get("type") not in ("Polygon", "MultiPolygon"):
-            return None
-        try:
-            s, n, w, e = (float(x) for x in data["boundingbox"])
-        except (KeyError, TypeError, ValueError):
-            return None
-        return {"name": data.get("name") or data.get("display_name", "").split(",")[0],
-                "label": data.get("display_name", ""), "type": data.get("addresstype") or data.get("type") or "",
-                "bbox": [w, s, e, n], "geometry": geom}
+        found = _area(_nominatim(reverse_url))
+        if found and (not name or _same_place(found["name"], name)):
+            return found
+        if name:
+            # The reverse lookup gave nothing or another place: look the place up by name nearby.
+            hits = _nominatim(search_url)
+            for hit in hits if isinstance(hits, list) else []:
+                area = _area(hit)
+                if area and _same_place(area["name"], name) and _contains(area, lat, lng):
+                    return area
+        return found  # the containing area is still better than nothing
 
-    return Response({"result": _cached(url, 60 * 60 * 24 * 30, run)})
+    key = reverse_url + "|" + _norm(name)
+    result = _cached(key, 60 * 60 * 24 * 30, run)
+    return Response({"result": result, "approx_km": None if result else APPROX_AREA_KM[kind]})

@@ -31,7 +31,8 @@ Status labels:
   - radius filters
   - category and industry filters
   - word-start and accent-insensitive matching
-- **Done:** 5, 10, 25, 50 and 100 km radius options.
+- **Done:** a distance slider (any, 1, 2, 5, 10, 15, 25, 50 or 100 km) that filters companies, and up to 25 km also the Nearby places.
+- **Done:** searched-area border from OpenStreetMap (Nominatim): the area around the point, or else the named place nearby. When OpenStreetMap has only a point, the map draws an approximate circle sized to the place (village 1.5 km, town 4 km, city 10 km, district 30 km) and says so. A Border button hides or shows it. Google Maps data and satellite tracing aren't used: Google's terms don't allow taking its data onto another map, and imagery doesn't show administrative borders.
 - **Phase 2:** recent searches (stored only on the device, with a Clear button).
 
 ### Company details

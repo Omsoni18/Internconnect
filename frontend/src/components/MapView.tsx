@@ -89,8 +89,9 @@ export const AMENITY_STYLE: Record<string, { color: string; icon: string; label:
   station: { color: "#2563eb", icon: "train-front-fill", label: "Stations" },
 };
 
-/** A searched place: a pin, plus its outline when OpenStreetMap has one (city / town / village boundary). */
-export type SearchArea = { at: LatLng; label: string; outline: any | null; bbox: [number, number, number, number] | null; pin: boolean };
+/** A searched place: a pin, plus its outline when OpenStreetMap has one (city / town / village boundary),
+ * or an approximate circle of approxKm when it only has a point. */
+export type SearchArea = { at: LatLng; label: string; outline: any | null; bbox: [number, number, number, number] | null; pin: boolean; approxKm?: number | null };
 
 export function ExploreMap({ companies, places, selection, onSelect, me, fitKey, route, styleKey, tilt, onViewport, circle, focus, area, streetView = false, onStreetViewDone, follow = null, amenities = [], onAmenity, heatmap = false }: {
   companies: MapCompany[];
@@ -151,9 +152,11 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
     if (!m.getSource("area")) {
       // Outline of the searched city / town / village, under everything else we draw.
       m.addSource("area", { type: "geojson", data: areaData.current });
-      m.addLayer({ id: "area-fill", type: "fill", source: "area", paint: { "fill-color": "#e5383b", "fill-opacity": 0.05 } });
+      // An approximate area (no border in OpenStreetMap) is drawn fainter, with a finer dash.
+      m.addLayer({ id: "area-fill", type: "fill", source: "area", paint: { "fill-color": "#e5383b", "fill-opacity": ["case", ["==", ["get", "approx"], 1], 0.03, 0.05] } });
       m.addLayer({ id: "area-line", type: "line", source: "area", layout: { "line-join": "round" },
-        paint: { "line-color": "#e5383b", "line-width": ["interpolate", ["linear"], ["zoom"], 6, 1.5, 14, 3], "line-dasharray": [3, 2] } });
+        paint: { "line-color": "#e5383b", "line-opacity": ["case", ["==", ["get", "approx"], 1], 0.6, 1],
+          "line-width": ["interpolate", ["linear"], ["zoom"], 6, 1.5, 14, 3], "line-dasharray": [3, 2] } });
     }
     if (!m.getSource("heat")) {
       // Opportunity heatmap: brighter where more internships and jobs are open.
@@ -299,7 +302,9 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
   useEffect(() => {
     const m = map.current;
     if (!m) return;
-    areaData.current = { type: "FeatureCollection", features: area?.outline ? [{ type: "Feature", geometry: area.outline, properties: {} }] : [] };
+    const approx = area && !area.outline && area.approxKm ? circlePolygon(area.at, area.approxKm) : null;
+    areaData.current = { type: "FeatureCollection", features: area?.outline ? [{ type: "Feature", geometry: area.outline, properties: { approx: 0 } }]
+      : approx ? [{ ...approx, properties: { approx: 1 } }] : [] };
     (m.getSource("area") as GeoJSONSource | undefined)?.setData(areaData.current);
     areaMarker.current?.remove();
     areaMarker.current = null;
@@ -308,11 +313,17 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
       const pin = pinEl(`<div class="map-search-pin" role="img" aria-label="${esc(area.label)}"><i class="bi bi-geo-alt-fill"></i></div>`, "is-search");
       areaMarker.current = new maplibregl.Marker({ element: pin, anchor: "bottom" }).setLngLat([area.at.lng, area.at.lat]).addTo(m);
     }
-    if (area.bbox && !circle) {
-      const [w, s_, e, n] = area.bbox;
+    let box = area.bbox;
+    if (!box && approx) {
+      const b = new maplibregl.LngLatBounds();
+      (approx.geometry.coordinates[0] as [number, number][]).forEach((pt) => b.extend(pt));
+      box = [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()];
+    }
+    if (box && !circle) {
+      const [w, s_, e, n] = box;
       m.fitBounds([[w, s_], [e, n]], { padding: isMobile() ? { top: 150, bottom: 110, left: 24, right: 24 } : 60, maxZoom: 15, duration: 700, bearing: 0 });
     }
-  }, [area?.at.lat, area?.at.lng, area?.outline]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [area?.at.lat, area?.at.lng, area?.outline, area?.approxKm]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     circleData.current = { type: "FeatureCollection", features: circle ? [circlePolygon(circle.at, circle.km)] : [] };
