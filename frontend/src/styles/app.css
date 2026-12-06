@@ -608,3 +608,7 @@ img, video, iframe { max-width: 100%; }
 .review-photo { position: relative; }
 .review-photo img { width: 84px; height: 64px; object-fit: cover; border-radius: 8px; border: 1px solid var(--bs-border-color); }
 .review-photo-remove { position: absolute; top: -6px; right: -6px; width: 22px; height: 22px; border-radius: 50%; border: 0; background: #1f2937; color: #fff; line-height: 1; padding: 0; }
+
+/* Distance slider in the map filters */
+.map-filters .map-radius { flex: 1 1 auto; min-width: 210px; }
+.map-filters .map-radius .form-range { min-width: 90px; }

@@ -34,11 +34,34 @@ const fromText = (o: Origin) => (o.label === "you" ? "from you" : `from ${o.labe
 const companyKm = (o: LatLng, c: MapCompany) => c.distance_km ?? Math.min(distanceKm(o, c.location), ...c.branches.map((b) => distanceKm(o, b.location)));
 /** ~100 m precision is plenty for "near me" and keeps the exact position off server logs. */
 const coarse = (p: LatLng) => `${p.lat.toFixed(3)},${p.lng.toFixed(3)}`;
-const RADII = [5, 10, 25, 50, 100];
+// Distance slider stops (km); position 0 on the slider means "any distance".
+const RADII = [1, 2, 5, 10, 15, 25, 50, 100];
 
 type Target = { name: string; address?: string; city_name?: string | null; location: MapCompany["location"] };
 
 // ------------------------------------------------------------------ small pieces
+
+/** "Within N km" slider over RADII; the far left is "Any distance". Applies once the thumb rests. */
+function RadiusSlider({ km, onChange }: { km: number; onChange: (km: number) => void }) {
+  const [pos, setPos] = useState(km ? RADII.indexOf(km) + 1 : 0);
+  useEffect(() => { setPos(km ? RADII.indexOf(km) + 1 : 0); }, [km]);
+  const timer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  const shown = pos ? RADII[pos - 1] : 0;
+  return (
+    <label className="map-radius d-flex align-items-center gap-2 flex-grow-1 mb-0 small">
+      <span className="text-nowrap" style={{ minWidth: "7.5em" }} aria-hidden="true">{shown ? `Within ${shown} km` : "Any distance"}</span>
+      <input type="range" className="form-range flex-grow-1" min={0} max={RADII.length} step={1} value={pos} aria-label="Distance"
+        aria-valuetext={shown ? `Within ${shown} km` : "Any distance"}
+        onChange={(e) => {
+          const p = Number(e.target.value);
+          setPos(p);
+          window.clearTimeout(timer.current);
+          timer.current = window.setTimeout(() => onChange(p ? RADII[p - 1] : 0), 350);
+        }} />
+    </label>
+  );
+}
 
 function Rating({ c }: { c: MapCompany }) {
   if (!c.review_count || c.average_rating == null) return <span className="small text-muted">No reviews yet</span>;
@@ -541,6 +564,7 @@ export default function MapPage() {
   const [route, setRoute] = useState<Route | null>(null);
   const [searched, setSearched] = useState<MapPlace | null>(null);
   const [area, setArea] = useState<SearchArea | null>(null);
+  const [showBorder, setShowBorder] = useState(true);
   const [streetView, setStreetView] = useState(false);
   const [heatmap, setHeatmap] = useState(false);
   // A student's saved Home / College, as one-tap starting points.
@@ -560,15 +584,22 @@ export default function MapPage() {
   const [amenities, setAmenities] = useState<Amenity[]>([]);
   const [amenityHint, setAmenityHint] = useState("");
   const amenitySeq = useRef(0);
+  // With a distance set (up to 25 km), nearby places are the ones within it, nearest first; otherwise
+  // the ones in view.
+  const nearRef = useRef<{ near: string; radius_km: string } | null>(null);
+  nearRef.current = geo.near && radius && radius <= 25 ? { near: geo.near, radius_km: String(radius) } : null;
   const loadAmenities = async (bbox: [number, number, number, number] | null, z: number, kinds: string[]) => {
     const id = ++amenitySeq.current;
-    if (!kinds.length || !bbox) { setAmenities([]); setAmenityHint(""); return; }
-    if (z < 11) { setAmenities([]); setAmenityHint("Zoom in to see nearby places."); return; }
+    const near = nearRef.current;
+    if (!kinds.length || (!bbox && !near)) { setAmenities([]); setAmenityHint(""); return; }
+    if (!near && z < 11) { setAmenities([]); setAmenityHint("Zoom in to see nearby places."); return; }
     try {
-      const r = await api<{ results: Amenity[]; zoom_in: boolean }>("/geo/amenities/", { params: { bbox: bbox.join(","), kinds: kinds.join(",") } });
+      const where = near || { bbox: bbox!.join(",") };
+      const r = await api<{ results: Amenity[]; zoom_in: boolean }>("/geo/amenities/", { params: { ...where, kinds: kinds.join(",") } });
       if (id !== amenitySeq.current) return;
       setAmenities(r.results);
-      setAmenityHint(r.zoom_in ? "Zoom in to see nearby places." : r.results.length ? "" : "None of these in this area yet.");
+      setAmenityHint(r.zoom_in ? "Zoom in to see nearby places." : r.results.length ? (near && r.results.length >= 300 ? "Showing the nearest 300." : "")
+        : near ? `None of these within ${near.radius_km} km yet.` : "None of these in this area yet.");
     } catch { if (id === amenitySeq.current) { setAmenities([]); setAmenityHint("Couldn't load nearby places."); } }
   };
   // Pin the searched place at once; draw its outline when OpenStreetMap has one (villages often don't).
@@ -576,10 +607,13 @@ export default function MapPage() {
     suburb: "locality", neighbourhood: "locality", quarter: "locality", district: "district", county: "district", state: "state" };
   const showArea = (label: string, at: LatLng, kind: string, pin = true) => {
     const k = AREA_KINDS[kind];
-    setArea({ label, at, outline: null, bbox: null, pin });
+    setArea({ label, at, outline: null, bbox: null, pin, approxKm: null });
+    setShowBorder(true);
     if (!k) return;  // a street, shop or building: just the pin
-    api<{ result: { geometry: any; bbox: [number, number, number, number] } | null }>("/geo/boundary/", { params: { at: `${at.lat},${at.lng}`, kind: k } })
-      .then((r) => { if (r.result) setArea((cur) => (cur && cur.at.lat === at.lat && cur.at.lng === at.lng ? { ...cur, outline: r.result!.geometry, bbox: r.result!.bbox } : cur)); })
+    api<{ result: { geometry: any; bbox: [number, number, number, number] } | null; approx_km: number | null }>("/geo/boundary/", { params: { at: `${at.lat},${at.lng}`, kind: k, name: label } })
+      .then((r) => setArea((cur) => (cur && cur.at.lat === at.lat && cur.at.lng === at.lng
+        ? (r.result ? { ...cur, outline: r.result.geometry, bbox: r.result.bbox } : { ...cur, approxKm: r.approx_km })
+        : cur)))
       .catch(() => { /* the pin alone is fine */ });
   };
   const viewport = useRef<[number, number, number, number] | null>(null);
@@ -614,6 +648,7 @@ export default function MapPage() {
     window.clearTimeout(vpTimer.current);
     vpTimer.current = window.setTimeout(() => { loadPlaces(bbox, z); loadAmenities(bbox, z, kindsRef.current); }, 300);
   }, [loadPlaces]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { loadAmenities(viewport.current, zoom, nearbyKinds); }, [geo.near, geo.radius_km]); // eslint-disable-line react-hooks/exhaustive-deps
   const toggleKind = (k: string) => {
     const next = nearbyKinds.includes(k) ? nearbyKinds.filter((x) => x !== k) : [...nearbyKinds, k];
     setNearbyKinds(next);
@@ -765,10 +800,13 @@ export default function MapPage() {
               }
             }} />
           <div className="map-filters d-flex flex-nowrap gap-2 mt-2">
-            <select className="form-select form-select-sm flex-grow-1" value={radius || ""} onChange={(e) => setRadius(e.target.value)} aria-label="Distance">
-              <option value="">Any distance</option>
-              {RADII.map((km) => <option key={km} value={km}>Within {km} km</option>)}
-            </select>
+            <RadiusSlider km={radius} onChange={(km) => setRadius(km ? String(km) : "")} />
+            {area && (area.outline || area.approxKm) && (
+              <button type="button" className={`btn btn-sm text-nowrap ${showBorder ? "btn-outline-danger" : "btn-ghost"}`} aria-pressed={showBorder}
+                onClick={() => setShowBorder(!showBorder)} title={showBorder ? "Hide the area border" : "Show the area border"}>
+                <i className="bi bi-bounding-box me-1" aria-hidden="true" />Border
+              </button>
+            )}
             {origin && <button type="button" className="btn btn-sm btn-ghost text-nowrap text-truncate" style={{ maxWidth: "50%" }} onClick={() => { setOrigin(null); setOtherPlace(""); setArea(null); update({ radius: "" }, false); }} aria-label={`Clear location ${origin.label === "you" ? "(my location)" : origin.label}`}><i className="bi bi-x-lg me-1" />{origin.label === "you" ? "My location" : origin.label}</button>}
           </div>
           <div className="map-nearby mt-2" role="group" aria-label="Show nearby places">
@@ -781,6 +819,10 @@ export default function MapPage() {
             ))}
             {amenityHint && <div className="small text-muted w-100 mt-1">{amenityHint}</div>}
           </div>
+          {showBorder && area && !area.outline && area.approxKm && (
+            <div className="small text-muted mt-1"><i className="bi bi-info-circle me-1" aria-hidden="true" />
+              OpenStreetMap has no border for {area.label}; the dashed circle (about {area.approxKm} km) is approximate.</div>
+          )}
         </div>
 
         {panel || (
@@ -812,7 +854,7 @@ export default function MapPage() {
       <div className="map-main">
         <ExploreMap
           companies={companies} places={allPlaces} selection={selection} me={me} route={route} styleKey={styleKey} tilt={tilt}
-          circle={origin && radius ? { at: origin.at, km: radius } : null} focus={origin?.at || null} area={area}
+          circle={origin && radius ? { at: origin.at, km: radius } : null} focus={origin?.at || null} area={area && !showBorder ? { ...area, outline: null, approxKm: null } : area}
           streetView={streetView} onStreetViewDone={() => setStreetView(false)} follow={fix}
           amenities={amenities} onAmenity={openAmenity} heatmap={heatmap}
           onSelect={(s) => select(s)} onViewport={onViewport}

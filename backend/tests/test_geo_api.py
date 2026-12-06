@@ -126,7 +126,36 @@ class BoundaryTests(BaseTestCase):
         with mock.patch("urllib.request.urlopen", return_value=io.BytesIO(json.dumps(village).encode())) as m:
             r = self.get(at="22.3,73.1", kind="village")
         self.assertIsNone(r.json()["result"])
+        self.assertEqual(r.json()["approx_km"], 1.5)  # the map draws an approximate circle instead
         self.assertIn("zoom=14", m.call_args[0][0].full_url)
+
+    def test_wrong_area_falls_back_to_the_named_place(self):
+        # Reverse lookup lands on the neighbouring suburb; the search by name finds the right border.
+        other = {**NOMINATIM_CITY, "name": "Sayajigunj"}
+        right = {**NOMINATIM_CITY, "name": "Alkapuri"}
+        far = {**NOMINATIM_CITY, "name": "Alkapuri", "boundingbox": ["28.0", "28.1", "77.0", "77.1"]}
+        replies = [io.BytesIO(json.dumps(x).encode()) for x in (other, [far, right])]
+        with mock.patch("urllib.request.urlopen", side_effect=replies) as m:
+            r = self.get(at="22.3,73.17", kind="locality", name="Alkapuri")
+        self.assertEqual(r.json()["result"]["name"], "Alkapuri")
+        self.assertIsNone(r.json()["approx_km"])
+        url = m.call_args_list[1][0][0].full_url
+        self.assertIn("/search?", url)
+        self.assertIn("q=Alkapuri", url)
+        self.assertIn("bounded=1", url)
+
+    def test_matching_reverse_area_needs_no_search(self):
+        with mock.patch("urllib.request.urlopen", return_value=io.BytesIO(json.dumps(NOMINATIM_CITY).encode())) as m:
+            r = self.get(at="22.3072,73.1812", kind="city", name="Vadodara")
+        self.assertEqual(r.json()["result"]["name"], "Vadodara")
+        self.assertEqual(m.call_count, 1)
+
+    def test_no_named_match_keeps_the_containing_area(self):
+        other = {**NOMINATIM_CITY, "name": "Vadodara Taluka"}
+        replies = [io.BytesIO(json.dumps(x).encode()) for x in (other, [])]
+        with mock.patch("urllib.request.urlopen", side_effect=replies):
+            r = self.get(at="22.3,73.17", kind="village", name="Bajwa")
+        self.assertEqual(r.json()["result"]["name"], "Vadodara Taluka")
 
     def test_validation_and_outage(self):
         self.assertEqual(self.get(at="51.5,-0.12", kind="city").status_code, 400)  # outside India
