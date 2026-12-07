@@ -1,5 +1,5 @@
 /** Recent map searches, kept only on this device (localStorage), newest first. "Clear" removes them. */
-export interface RecentSearch { name: string; label: string; lat: number; lng: number; type: string; slug?: string }
+export interface RecentSearch { name: string; label: string; lat: number; lng: number; type: string; slug?: string; area?: string; osm?: string }
 
 const KEY = "ic-recent-map-searches";
 const MAX = 8;

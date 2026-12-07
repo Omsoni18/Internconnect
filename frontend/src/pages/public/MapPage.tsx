@@ -642,6 +642,15 @@ export default function MapPage() {
   const [q, setQ] = useState(params.q);
   const [focus, setFocus] = useState(false);
   const [me, setMe] = useState<LatLng | null>(null);
+  useEffect(() => {
+    if (linked.current || !("geolocation" in navigator)) return;
+    let live = true;
+    const go = () => locateMe().then((p) => { if (live) { setMe(p); setStartAt(p); } }).catch(() => { /* denied or unavailable */ });
+    const perms = (navigator as any).permissions;
+    if (perms?.query) perms.query({ name: "geolocation" }).then((st: any) => { if (st.state !== "denied") go(); }).catch(go);
+    else go();
+    return () => { live = false; };
+  }, []);
   const [locating, setLocating] = useState(false);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [styleKey, setStyleKey] = useState<MapStyleKey>("streets");
@@ -668,7 +677,11 @@ export default function MapPage() {
   const [measuring, setMeasuring] = useState(false);
   const navigate = useNavigate();
   // Reopen where the user left the map, unless the link asks for something specific.
-  const [initialView] = useState(() => (["q", "category", "company", "place", "dir", "at", "hiring", "kind", "radius"].some((k) => query[k]) ? null : savedMapView()));
+  const linked = useRef(["q", "category", "company", "place", "dir", "at", "hiring", "kind", "radius", "near"].some((k) => query[k]));
+  const [initialView] = useState(() => (linked.current ? null : savedMapView()));
+  // Open on the user's own location (unless the link asks for something else). Browsers ask for
+  // permission the first time; if it's refused, the map stays on the last view or all of India.
+  const [startAt, setStartAt] = useState<LatLng | null>(null);
   // A student's saved Home / College, as one-tap starting points.
   const auth = useAuth();
   const [myPlaces, setMyPlaces] = useState<{ label: string; icon: string; at: LatLng }[]>([]);
@@ -706,13 +719,13 @@ export default function MapPage() {
   };
   // Pin the searched place at once; draw its outline when OpenStreetMap has one (villages often don't).
   const AREA_KINDS: Record<string, string> = { city: "city", town: "town", village: "village", hamlet: "village", locality: "locality",
-    suburb: "locality", neighbourhood: "locality", quarter: "locality", district: "district", county: "district", state: "state" };
-  const showArea = (label: string, at: LatLng, kind: string, pin = true) => {
+    suburb: "locality", neighbourhood: "locality", quarter: "locality", district: "district", county: "district", state_district: "district", state: "state" };
+  const showArea = (label: string, at: LatLng, kind: string, pin = true, osm = "") => {
     const k = AREA_KINDS[kind];
     setArea({ label, at, outline: null, bbox: null, pin, approxKm: null });
     setShowBorder(true);
     if (!k) return;  // a street, shop or building: just the pin
-    api<{ result: { geometry: any; bbox: [number, number, number, number] } | null; approx_km: number | null }>("/geo/boundary/", { params: { at: `${at.lat},${at.lng}`, kind: k, name: label } })
+    api<{ result: { geometry: any; bbox: [number, number, number, number] } | null; approx_km: number | null }>("/geo/boundary/", { params: { at: `${at.lat},${at.lng}`, kind: k, name: label, ...(osm ? { osm } : {}) } })
       .then((r) => setArea((cur) => (cur && cur.at.lat === at.lat && cur.at.lng === at.lng
         ? (r.result ? { ...cur, outline: r.result.geometry, bbox: r.result.bbox } : { ...cur, approxKm: r.approx_km })
         : cur)))
@@ -880,11 +893,11 @@ export default function MapPage() {
   // Address / area search result -> temporary pin, selected.
   const goTo = (r: GeoResult) => {
     const id = `geo:${r.lat},${r.lng}`;
-    remember({ name: r.name, label: r.label, lat: r.lat, lng: r.lng, type: r.type });
+    remember({ name: r.name, label: r.label, lat: r.lat, lng: r.lng, type: r.type, area: r.area, osm: r.osm });
     setFocus(false);
     setQ("");
     setOrigin({ label: r.name, at: { lat: r.lat, lng: r.lng } });
-    showArea(r.name, { lat: r.lat, lng: r.lng }, r.type, false);  // the searched pin below marks the spot
+    showArea(r.name, { lat: r.lat, lng: r.lng }, r.area || r.type, false, r.osm);  // the searched pin below marks the spot
     setSearched({ id, name: r.name, kind: "search", category: null, category_slug: null, city_name: r.label, address: r.label, location: { lat: r.lat, lng: r.lng, precise: true } });
     update({ q: "", place: id, company: "" }, false);
   };
@@ -1059,7 +1072,7 @@ export default function MapPage() {
           streetView={streetView} onStreetViewDone={() => setStreetView(false)} follow={fix}
           amenities={amenities} onAmenity={openAmenity} heatmap={layers.heatmap} heatOpacity={layers.heatOpacity}
           terrain={layers.terrain} terrainShade={layers.terrainShade} measuring={measuring} onMeasuringChange={setMeasuring}
-          onContext={onContext} initialView={initialView} rememberView
+          onContext={onContext} initialView={initialView} rememberView startAt={startAt}
           onSelect={(s) => select(s)} onViewport={onViewport}
           fitKey={`${params.q}|${params.category}|${params.hiring}|${params.kind}|${!!data}|${origin ? `${origin.at.lat},${origin.at.lng}` : ""}|${radius}|${resetN}`}
         />

@@ -642,3 +642,21 @@ img, video, iframe { max-width: 100%; }
 
 /* Smart search suggestion */
 .map-suggest .map-smart { background: #fff8f0; border-bottom: 1px solid var(--ic-grey-200); }
+
+/* Hover card over a map pin */
+.hover-popup { pointer-events: none; z-index: 5; }
+.hover-popup .maplibregl-popup-content { padding: .65rem .75rem; border-radius: 12px; box-shadow: 0 10px 28px -10px rgba(7, 19, 40, .5); }
+.hover-card { font-size: .82rem; line-height: 1.35; color: var(--ic-ink); min-width: 220px; }
+.hover-card .hc-head { display: flex; gap: .55rem; align-items: center; margin-bottom: .35rem; }
+.hover-card .hc-logo { width: 36px; height: 36px; border-radius: 9px; overflow: hidden; flex: none; background: var(--ic-navy-900, #0b1f3a); color: #fff;
+  display: grid; place-items: center; font-weight: 700; font-size: .8rem; }
+.hover-card .hc-logo img { width: 100%; height: 100%; object-fit: cover; background: #fff; }
+.hover-card .hc-name { font-weight: 700; font-size: .9rem; }
+.hover-card .hc-verified { color: #1a73e8; font-size: .78rem; }
+.hover-card .hc-muted { color: var(--ic-muted); }
+.hover-card .hc-tagline { margin-bottom: .3rem; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.hover-card .hc-row { margin-top: .2rem; }
+.hover-card .hc-rating { color: #b06000; font-weight: 600; }
+.hover-card .hc-open { color: #137333; font-weight: 600; }
+.hover-card .hc-list { margin: .2rem 0 0; padding-left: 1.1rem; }
+.hover-card .hc-foot { margin-top: .45rem; padding-top: .35rem; border-top: 1px solid var(--ic-grey-200); color: var(--ic-blue-700, #1a56b8); font-weight: 600; font-size: .76rem; }

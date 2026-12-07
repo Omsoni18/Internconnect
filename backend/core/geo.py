@@ -13,6 +13,7 @@ GEOCODER_URL / ROUTER_URL at your own Photon / OSRM servers or a paid provider.
 import hashlib
 import json
 import logging
+import re
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -100,6 +101,23 @@ def _label(p):
     return ", ".join(out)
 
 
+_PLACE_AREA = {"city": "city", "town": "town", "village": "village", "hamlet": "village", "locality": "locality",
+               "suburb": "locality", "neighbourhood": "locality", "quarter": "locality", "district": "district",
+               "county": "district", "state_district": "district", "state": "state"}
+# Photon's own level for boundaries (osm_value "administrative"): "district" there is a part of a city.
+_PHOTON_LEVEL_AREA = {"city": "city", "county": "district", "state": "state", "district": "locality", "locality": "locality"}
+
+
+def _area_kind(p):
+    """Which kind of area a Photon result is (city, town, village, locality, district, state), or ""."""
+    value, key = p.get("osm_value") or "", p.get("osm_key") or ""
+    if key in ("place", "") and value in _PLACE_AREA:
+        return _PLACE_AREA[value]
+    if key == "boundary" or value == "administrative":
+        return _PHOTON_LEVEL_AREA.get(p.get("type") or "", "")
+    return ""
+
+
 @api_view(["GET"])
 @permission_classes([AllowAny])
 @throttle_classes([GeoThrottle])
@@ -126,8 +144,10 @@ def search(request):
             name = p.get("name") or " ".join(filter(None, [p.get("housenumber"), p.get("street")])) or p.get("city")
             if not name:
                 continue
+            osm = f"{(p.get('osm_type') or '')[:1].upper()}{p.get('osm_id') or ''}"
             results.append({"name": name, "label": _label(p), "lat": lat_, "lng": lng_,
-                            "type": p.get("osm_value") or p.get("type") or ""})
+                            "type": p.get("osm_value") or p.get("type") or "", "area": _area_kind(p),
+                            "osm": osm if re.fullmatch(r"[NWR]\d+", osm) else ""})
         return results
 
     return Response({"results": _cached(url, 60 * 60 * 24, run)})
@@ -356,15 +376,28 @@ def boundary(request):
     if kind not in BOUNDARY_ZOOM:
         raise ValidationError({"kind": f"Use one of: {', '.join(BOUNDARY_ZOOM)}."})
     name = (request.query_params.get("name") or "").strip()[:120]
+    osm = (request.query_params.get("osm") or "").strip().upper()
+    if osm and not re.fullmatch(r"[NWR]\d{1,12}", osm):
+        raise ValidationError({"osm": "Use an OpenStreetMap id like R1950884."})
     base = settings.BOUNDARY_URL.rstrip("/")
-    common = {"format": "jsonv2", "polygon_geojson": 1, "polygon_threshold": 0.0008, "accept-language": "en"}
+    # Simplify big areas more (a state's full border is megabytes); ~90 m detail for towns and villages.
+    threshold = {"state": 0.01, "district": 0.003}.get(kind, 0.0008)
+    common = {"format": "jsonv2", "polygon_geojson": 1, "polygon_threshold": threshold, "accept-language": "en"}
     reverse_url = f"{base}/reverse?{urllib.parse.urlencode({'lat': lat, 'lon': lng, 'zoom': BOUNDARY_ZOOM[kind], **common})}"
     d = 0.25 if kind in ("city", "district", "state") else 0.1
     search_url = f"{base}/search?" + urllib.parse.urlencode({
         "q": name, "countrycodes": "in", "limit": 5, "bounded": 1,
         "viewbox": f"{lng - d},{lat + d},{lng + d},{lat - d}", **common})
 
+    lookup_url = f"{base}/lookup?" + urllib.parse.urlencode({"osm_ids": osm, **common}) if osm[:1] in ("W", "R") else ""
+
     def run():
+        if lookup_url:
+            # The exact area the user picked in search (a boundary relation or way): its real border.
+            hits = _nominatim(lookup_url)
+            area = _area(hits[0]) if isinstance(hits, list) and hits else None
+            if area and _contains(area, lat, lng, slack=0.5):
+                return area
         found = _area(_nominatim(reverse_url))
         if found and (not name or _same_place(found["name"], name)):
             return found
@@ -377,7 +410,7 @@ def boundary(request):
                     return area
         return found  # the containing area is still better than nothing
 
-    key = reverse_url + "|" + _norm(name)
+    key = reverse_url + "|" + _norm(name) + "|" + osm
     result = _cached(key, 60 * 60 * 24 * 30, run)
     return Response({"result": result, "approx_km": None if result else APPROX_AREA_KM[kind]})
 
