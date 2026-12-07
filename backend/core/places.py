@@ -30,7 +30,9 @@ def states():
     """All states and union territories that have places (cached: the set rarely changes)."""
     out = cache.get("geo:states")
     if out is None:
-        out = sorted(set(City.objects.values_list("state", flat=True).distinct()))
+        # order_by() drops City's default ordering by name: with it, DISTINCT ran over (state, name),
+        # i.e. every one of ~550,000 places, which made the first page load take minutes after a restart.
+        out = list(City.objects.order_by("state").values_list("state", flat=True).distinct())
         cache.set("geo:states", out, 60 * 60)
     return out
 
@@ -105,8 +107,8 @@ def district_list(request):
     key = f"geo:districts:{state.lower()}"
     out = cache.get(key)
     if out is None:
-        out = sorted(d for d in set(City.objects.filter(state__iexact=state).exclude(district="")
-                                    .values_list("district", flat=True).distinct()) if d)
+        out = [d for d in City.objects.filter(state__iexact=state).exclude(district="").order_by("district")
+               .values_list("district", flat=True).distinct() if d]
         cache.set(key, out, 60 * 60)
     return _cached(Response({"state": state, "results": out}), 60 * 60)
 

@@ -257,3 +257,24 @@ class PlacesTests(BaseTestCase):
         acme = next(c for c in self.client.get(self.url("/companies/map/")).json()["results"] if c["name"] == "Acme Labs")
         self.assertTrue(acme["location"]["precise"])
         self.assertEqual(self.client.get(self.url(f"/places/{place.id}/")).status_code, 404)
+
+
+class StateListTests(BaseTestCase):
+    def test_states_and_districts_query_only_distinct_values(self):
+        from django.core.cache import cache
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+        from core.models import City
+        City.objects.create(name="Alpha", state="Kerala", district="Ernakulam", latitude=10, longitude=76)
+        City.objects.create(name="Beta", state="Kerala", district="Ernakulam", latitude=10, longitude=76)
+        City.objects.create(name="Gamma", state="Kerala", district="Thrissur", latitude=10, longitude=76)
+        cache.clear()
+        with CaptureQueriesContext(connection) as q:
+            states = self.client.get(self.url("/meta/")).json()["states"]
+            districts = self.client.get(self.url("/geo/districts/"), {"state": "kerala"}).json()["results"]
+        self.assertEqual(states, sorted(set(states)))
+        self.assertIn("Kerala", states)
+        self.assertEqual(districts, ["Ernakulam", "Thrissur"])
+        # The default ordering by name must not leak into SELECT DISTINCT (it made it scan every place).
+        for sql in (x["sql"] for x in q.captured_queries if "DISTINCT" in x["sql"]):
+            self.assertNotIn('"core_city"."name"', sql)
