@@ -191,4 +191,8 @@ export interface GeoResult {
   lat: number;
   lng: number;
   type: string;
+  /** city / town / village / locality / district / state, when the result is an area */
+  area?: string;
+  /** OpenStreetMap id (e.g. R1949080): lets the server fetch that exact area's border */
+  osm?: string;
 }

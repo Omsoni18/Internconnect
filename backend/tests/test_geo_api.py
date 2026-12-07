@@ -7,7 +7,13 @@ from .helpers import BaseTestCase
 PHOTON = {"features": [
     {"geometry": {"coordinates": [77.6245, 12.9352]},
      "properties": {"name": "Koramangala", "district": "Koramangala", "city": "Bengaluru", "state": "Karnataka",
-                    "osm_value": "suburb"}},
+                    "osm_key": "place", "osm_value": "suburb", "osm_type": "N", "osm_id": 245676}},
+    {"geometry": {"coordinates": [71.5, 22.7]},
+     "properties": {"name": "Gujarat", "country": "India", "osm_key": "boundary", "osm_value": "administrative",
+                    "type": "state", "osm_type": "R", "osm_id": 1949080}},
+    {"geometry": {"coordinates": [73.2, 22.3]},
+     "properties": {"name": "Vadodara District", "state": "Gujarat", "osm_key": "boundary", "osm_value": "administrative",
+                    "type": "county", "osm_type": "R", "osm_id": 1950012}},
     {"geometry": {"coordinates": [77.6, 12.9]}, "properties": {}},  # unnamed -> skipped
 ]}
 OSRM = {"code": "Ok", "routes": [{"distance": 5321.4, "duration": 900.2,
@@ -30,8 +36,12 @@ class GeoTests(BaseTestCase):
             r = self.client.get(self.url("/geo/search/?q=koramangala"))
             self.client.get(self.url("/geo/search/?q=koramangala"))
         self.assertEqual(r.status_code, 200)
-        self.assertEqual(r.json()["results"], [{"name": "Koramangala", "label": "Bengaluru, Karnataka",
-                                                "lat": 12.9352, "lng": 77.6245, "type": "suburb"}])
+        res = r.json()["results"]
+        self.assertEqual(res[0], {"name": "Koramangala", "label": "Bengaluru, Karnataka", "lat": 12.9352, "lng": 77.6245,
+                                  "type": "suburb", "area": "locality", "osm": "N245676"})
+        # States and districts are administrative boundaries: their level comes from Photon's "type".
+        self.assertEqual([(x["name"], x["area"], x["osm"]) for x in res[1:]],
+                         [("Gujarat", "state", "R1949080"), ("Vadodara District", "district", "R1950012")])
         self.assertEqual(m.call_count, 1)
         url = m.call_args[0][0].full_url
         self.assertIn("photon.komoot.io", url)
@@ -143,6 +153,18 @@ class BoundaryTests(BaseTestCase):
         self.assertIn("/search?", url)
         self.assertIn("q=Alkapuri", url)
         self.assertIn("bounded=1", url)
+
+    def test_exact_area_by_openstreetmap_id(self):
+        state = {**NOMINATIM_CITY, "name": "Gujarat", "boundingbox": ["20.1", "24.7", "68.1", "74.5"]}
+        with mock.patch("urllib.request.urlopen", return_value=io.BytesIO(json.dumps([state]).encode())) as m:
+            r = self.get(at="22.7,71.5", kind="state", name="Gujarat", osm="R1949080")
+        self.assertEqual(r.json()["result"]["name"], "Gujarat")
+        url = m.call_args[0][0].full_url
+        self.assertIn("/lookup?", url)
+        self.assertIn("osm_ids=R1949080", url)
+        self.assertIn("polygon_threshold=0.01", url)  # big areas are simplified more
+        self.assertEqual(m.call_count, 1)
+        self.assertEqual(self.get(at="22.7,71.5", kind="state", osm="X1").status_code, 400)
 
     def test_matching_reverse_area_needs_no_search(self):
         with mock.patch("urllib.request.urlopen", return_value=io.BytesIO(json.dumps(NOMINATIM_CITY).encode())) as m:

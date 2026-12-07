@@ -106,6 +106,37 @@ function companyPinHtml(c: { name: string; logo?: string | null; open_count?: nu
   return `<div class="map-pin">${logo}${badge}</div><div class="map-label">${esc(c.name)}</div>`;
 }
 
+const canHover = () => typeof window !== "undefined" && window.matchMedia?.("(hover: hover) and (pointer: fine)").matches;
+
+/** The card shown when the mouse is over a pin. Only facts we hold; nothing estimated. */
+function hoverCardHtml(item: MapCompany | MapPlace, pinName: string) {
+  if ("open_count" in item) {
+    const c = item;
+    const logo = c.logo ? `<img src="${esc(mediaUrl(c.logo) || "")}" alt="" />` : `<span>${esc(initials(c.name))}</span>`;
+    const rating = c.average_rating != null && c.review_count
+      ? `<span class="hc-rating"><i class="bi bi-star-fill"></i> ${c.average_rating.toFixed(1)}</span> <span class="hc-muted">(${c.review_count} review${c.review_count === 1 ? "" : "s"})</span>`
+      : `<span class="hc-muted">No reviews yet</span>`;
+    const roles = c.open_count
+      ? [c.internships_count ? `${c.internships_count} internship${c.internships_count === 1 ? "" : "s"}` : "", c.jobs_count ? `${c.jobs_count} job${c.jobs_count === 1 ? "" : "s"}` : ""].filter(Boolean).join(" · ") + " open"
+      : "No open roles right now";
+    const top = c.internships.slice(0, 2).map((l) => `<li>${esc(l.title)}</li>`).join("");
+    return `<div class="hover-card">
+      <div class="hc-head"><div class="hc-logo">${logo}</div><div><div class="hc-name">${esc(pinName)} <i class="bi bi-patch-check-fill hc-verified" title="Verified on InternConnect"></i></div>
+      <div class="hc-muted">${esc([c.industry_name, c.city_name].filter(Boolean).join(" · "))}</div></div></div>
+      ${c.tagline ? `<div class="hc-tagline">${esc(c.tagline)}</div>` : ""}
+      <div class="hc-row">${rating}</div>
+      <div class="hc-row ${c.open_count ? "hc-open" : "hc-muted"}"><i class="bi bi-briefcase"></i> ${esc(roles)}</div>
+      ${top ? `<ul class="hc-list">${top}</ul>` : ""}
+      ${c.distance_km != null ? `<div class="hc-row hc-muted"><i class="bi bi-geo-alt"></i> ${c.distance_km < 1 ? `${Math.round(c.distance_km * 1000)} m` : `${c.distance_km.toFixed(1)} km`} away</div>` : ""}
+      <div class="hc-foot">Click for details, directions and reviews</div></div>`;
+  }
+  const p = item;
+  return `<div class="hover-card"><div class="hc-name">${esc(p.name)}</div>
+    <div class="hc-muted">${esc([p.category, p.address || p.city_name].filter(Boolean).join(" · "))}</div>
+    <div class="hc-row hc-muted">From OpenStreetMap · not on InternConnect yet</div>
+    <div class="hc-foot">Click for details and directions</div></div>`;
+}
+
 const placePinHtml = (p: { name: string }) => `<div class="map-dot"><i class="bi bi-building"></i></div><div class="map-label">${esc(p.name)}</div>`;
 
 // ------------------------------------------------------------------ explore map
@@ -136,7 +167,7 @@ export const AMENITY_STYLE: Record<string, { color: string; icon: string; label:
 export type SearchArea = { at: LatLng; label: string; outline: any | null; bbox: [number, number, number, number] | null; pin: boolean; approxKm?: number | null };
 
 export function ExploreMap({ companies, places, selection, onSelect, me, fitKey, route, styleKey, tilt, onViewport, circle, focus, area, streetView = false, onStreetViewDone, follow = null, amenities = [], onAmenity, heatmap = false,
-  heatOpacity = 0.75, terrain = false, terrainShade = 0.5, measuring = false, onMeasuringChange, onContext, initialView = null, rememberView = false }: {
+  heatOpacity = 0.75, terrain = false, terrainShade = 0.5, measuring = false, onMeasuringChange, onContext, initialView = null, rememberView = false, startAt = null }: {
   companies: MapCompany[];
   places: MapPlace[];
   selection: Selection;
@@ -177,6 +208,8 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
   initialView?: { lat: number; lng: number; zoom: number } | null;
   /** save the map position on this device as it moves */
   rememberView?: boolean;
+  /** fly here once it's known (the user's location when the map opens) */
+  startAt?: LatLng | null;
 }) {
   const [status, setStatus] = useState<"loading" | "slow" | "ready" | "failed">("loading");
   const el = useRef<HTMLDivElement>(null);
@@ -191,6 +224,9 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
   const selKey = selection ? `${selection.kind}:${selection.id}` : "";
   const live = useRef({ onSelect, onViewport, selKey, streetView, onStreetViewDone, onAmenity, amenities, heat: heatmap, terrain, terrainShade, measuring, onContext, onMeasuringChange, following: false });
   live.current = { ...live.current, onSelect, onViewport, selKey, streetView, onStreetViewDone, onAmenity, amenities, terrain, terrainShade, measuring, onContext, onMeasuringChange };
+  const byId = useRef(new Map<string, MapCompany | MapPlace>());
+  byId.current = new Map<string, MapCompany | MapPlace>([...companies.map((c) => [`company:${c.id}`, c] as const), ...places.map((p) => [`place:${p.id}`, p] as const)]);
+  const hover = useRef<maplibregl.Popup | null>(null);
   const [measurePts, setMeasurePts] = useState<LatLng[]>([]);
   const [measureArea, setMeasureArea] = useState(false);
   const measureData = useRef<any>({ type: "FeatureCollection", features: [] });
@@ -291,6 +327,18 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
         node.addEventListener("keydown", (e) => { if ((e as KeyboardEvent).key === "Enter") pick(e); });
         node.dataset.sel = `${p.kind}:${p.id}`;
         if (node.dataset.sel === live.current.selKey) node.classList.add("active");
+        // Mouse over a company: a quick card with its details (devices with a real pointer only).
+        if (canHover()) {
+          node.addEventListener("mouseenter", () => {
+            const item = byId.current.get(`${p.kind}:${p.id}`);
+            if (!item || live.current.measuring) return;
+            hover.current?.remove();
+            hover.current = new maplibregl.Popup({ closeButton: false, closeOnClick: false, className: "hover-popup", maxWidth: "290px", offset: [0, -48], anchor: "bottom" })
+              .setLngLat([lng, lat]).setHTML(hoverCardHtml(item, p.name)).addTo(m);
+          });
+          node.addEventListener("mouseleave", () => { hover.current?.remove(); hover.current = null; });
+          node.addEventListener("click", () => { hover.current?.remove(); hover.current = null; });
+        }
       }
       markers.current.set(key, new maplibregl.Marker({ element: node, anchor: p.cluster ? "center" : "bottom" }).setLngLat([lng, lat]).addTo(m));
     }
@@ -564,6 +612,13 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
     const m = map.current;
     if (m) applyTerrain(m, terrain, terrainShade);
   }, [terrain, terrainShade]);
+
+  useEffect(() => {
+    const m = map.current;
+    if (!m || !startAt || following.current) return;
+    skipFit.current = true;  // stay on the user's location when companies load
+    m.flyTo({ center: [startAt.lng, startAt.lat], zoom: Math.max(m.getZoom(), 12.5), duration: 1200, essential: true });
+  }, [startAt?.lat, startAt?.lng]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (map.current?.getLayer("heat")) map.current.setPaintProperty("heat", "heatmap-opacity", ["interpolate", ["linear"], ["zoom"], 12, heatOpacity, 15, 0]);
