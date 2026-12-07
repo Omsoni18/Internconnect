@@ -351,7 +351,29 @@ def _area(data):
         return None
     return {"name": data.get("name") or data.get("display_name", "").split(",")[0],
             "label": data.get("display_name", ""), "type": data.get("addresstype") or data.get("type") or "",
-            "bbox": [w, s, e, n], "geometry": geom}
+            "level": _level(data), "bbox": [w, s, e, n], "geometry": geom}
+
+
+# What level an OpenStreetMap area is, from Nominatim's addresstype (or, failing that, place_rank):
+# a city's own border must not be swapped for its district's, nor a district's for its state's.
+_ADDRESS_LEVEL = {"state": "state", "union_territory": "state",
+                  "state_district": "district", "county": "district", "district": "district",
+                  "city": "city", "town": "city", "municipality": "city",
+                  "village": "village", "hamlet": "village", "suburb": "village", "neighbourhood": "village",
+                  "quarter": "village", "borough": "village", "city_district": "village", "locality": "village",
+                  "isolated_dwelling": "village"}
+_KIND_LEVEL = {"state": "state", "district": "district", "city": "city", "town": "city", "village": "village", "locality": "village"}
+
+
+def _level(data):
+    level = _ADDRESS_LEVEL.get(data.get("addresstype") or "")
+    if level:
+        return level
+    try:
+        rank = int(data.get("place_rank"))
+    except (TypeError, ValueError):
+        return ""
+    return "state" if rank <= 9 else "district" if rank <= 13 else "city" if rank <= 17 else "village"
 
 
 def _contains(area, lat, lng, slack=0.02):
@@ -368,8 +390,9 @@ def boundary(request):
     ``at=lat,lng`` plus ``kind`` (city, town, village, locality, district, state) and, ideally, the
     searched ``name``. The border comes from OpenStreetMap (Nominatim): first the area of that level
     around the point; if that is missing or is a different place (a neighbouring suburb, the whole
-    tehsil), the named place itself near the point. ``result`` is null when OpenStreetMap only has a
-    point for the place; ``approx_km`` then says how big an approximate circle the map should draw.
+    tehsil), the named place itself near the point. Only an area of the searched level counts: a
+    city gets the city's border, never its district's. ``result`` is null when OpenStreetMap has no
+    such border; ``approx_km`` then says how big an approximate circle the map should draw.
     """
     lat, lng = _coord(request.query_params.get("at"), "at")
     kind = (request.query_params.get("kind") or "city").lower()
@@ -384,10 +407,12 @@ def boundary(request):
     threshold = {"state": 0.01, "district": 0.003}.get(kind, 0.0008)
     common = {"format": "jsonv2", "polygon_geojson": 1, "polygon_threshold": threshold, "accept-language": "en"}
     reverse_url = f"{base}/reverse?{urllib.parse.urlencode({'lat': lat, 'lon': lng, 'zoom': BOUNDARY_ZOOM[kind], **common})}"
-    d = 0.25 if kind in ("city", "district", "state") else 0.1
-    search_url = f"{base}/search?" + urllib.parse.urlencode({
-        "q": name, "countrycodes": "in", "limit": 5, "bounded": 1,
-        "viewbox": f"{lng - d},{lat + d},{lng + d},{lat - d}", **common})
+    d = {"state": 3.0, "district": 0.8, "city": 0.25, "town": 0.25}.get(kind, 0.1)
+    queries = [name] + ([f"{name} district"] if kind == "district" and "district" not in name.lower() else [])
+    search_urls = [f"{base}/search?" + urllib.parse.urlencode({
+        "q": q, "countrycodes": "in", "limit": 10, "bounded": 1,
+        "viewbox": f"{lng - d},{lat + d},{lng + d},{lat - d}", **common}) for q in queries if q]
+    want = _KIND_LEVEL[kind]
 
     lookup_url = f"{base}/lookup?" + urllib.parse.urlencode({"osm_ids": osm, **common}) if osm[:1] in ("W", "R") else ""
 
@@ -399,18 +424,21 @@ def boundary(request):
             if area and _contains(area, lat, lng, slack=0.5):
                 return area
         found = _area(_nominatim(reverse_url))
-        if found and (not name or _same_place(found["name"], name)):
+        if found and found["level"] == want and (not name or _same_place(found["name"], name)):
             return found
-        if name:
-            # The reverse lookup gave nothing or another place: look the place up by name nearby.
-            hits = _nominatim(search_url)
+        # The reverse lookup gave nothing, another place, or another level (the district around a
+        # city): look the place itself up by name nearby, at the level that was searched for.
+        for url in search_urls:
+            hits = _nominatim(url)
             for hit in hits if isinstance(hits, list) else []:
                 area = _area(hit)
-                if area and _same_place(area["name"], name) and _contains(area, lat, lng):
+                if area and area["level"] == want and _same_place(area["name"], name) and _contains(area, lat, lng):
                     return area
-        return found  # the containing area is still better than nothing
+        # Never show a different area's border (e.g. the district for a city): the map draws an
+        # approximate circle instead.
+        return None
 
-    key = reverse_url + "|" + _norm(name) + "|" + osm
+    key = "v2|" + reverse_url + "|" + _norm(name) + "|" + osm  # v2: level-checked (older entries could be a district)
     result = _cached(key, 60 * 60 * 24 * 30, run)
     return Response({"result": result, "approx_km": None if result else APPROX_AREA_KM[kind]})
 

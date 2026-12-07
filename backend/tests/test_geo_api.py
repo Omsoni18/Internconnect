@@ -141,9 +141,9 @@ class BoundaryTests(BaseTestCase):
 
     def test_wrong_area_falls_back_to_the_named_place(self):
         # Reverse lookup lands on the neighbouring suburb; the search by name finds the right border.
-        other = {**NOMINATIM_CITY, "name": "Sayajigunj"}
-        right = {**NOMINATIM_CITY, "name": "Alkapuri"}
-        far = {**NOMINATIM_CITY, "name": "Alkapuri", "boundingbox": ["28.0", "28.1", "77.0", "77.1"]}
+        other = {**NOMINATIM_CITY, "name": "Sayajigunj", "addresstype": "suburb"}
+        right = {**NOMINATIM_CITY, "name": "Alkapuri", "addresstype": "suburb"}
+        far = {**NOMINATIM_CITY, "name": "Alkapuri", "addresstype": "suburb", "boundingbox": ["28.0", "28.1", "77.0", "77.1"]}
         replies = [io.BytesIO(json.dumps(x).encode()) for x in (other, [far, right])]
         with mock.patch("urllib.request.urlopen", side_effect=replies) as m:
             r = self.get(at="22.3,73.17", kind="locality", name="Alkapuri")
@@ -155,7 +155,7 @@ class BoundaryTests(BaseTestCase):
         self.assertIn("bounded=1", url)
 
     def test_exact_area_by_openstreetmap_id(self):
-        state = {**NOMINATIM_CITY, "name": "Gujarat", "boundingbox": ["20.1", "24.7", "68.1", "74.5"]}
+        state = {**NOMINATIM_CITY, "name": "Gujarat", "addresstype": "state", "boundingbox": ["20.1", "24.7", "68.1", "74.5"]}
         with mock.patch("urllib.request.urlopen", return_value=io.BytesIO(json.dumps([state]).encode())) as m:
             r = self.get(at="22.7,71.5", kind="state", name="Gujarat", osm="R1949080")
         self.assertEqual(r.json()["result"]["name"], "Gujarat")
@@ -172,12 +172,37 @@ class BoundaryTests(BaseTestCase):
         self.assertEqual(r.json()["result"]["name"], "Vadodara")
         self.assertEqual(m.call_count, 1)
 
-    def test_no_named_match_keeps_the_containing_area(self):
-        other = {**NOMINATIM_CITY, "name": "Vadodara Taluka"}
+    def test_never_shows_another_areas_border(self):
+        # Nothing matches the village: no border at all (approximate circle), not the taluka's.
+        other = {**NOMINATIM_CITY, "name": "Vadodara Taluka", "addresstype": "county"}
         replies = [io.BytesIO(json.dumps(x).encode()) for x in (other, [])]
         with mock.patch("urllib.request.urlopen", side_effect=replies):
             r = self.get(at="22.3,73.17", kind="village", name="Bajwa")
-        self.assertEqual(r.json()["result"]["name"], "Vadodara Taluka")
+        self.assertIsNone(r.json()["result"])
+        self.assertEqual(r.json()["approx_km"], 1.5)
+
+    def test_city_and_its_district_get_their_own_borders(self):
+        # Both are called "Vadodara" in OpenStreetMap. Around the city centre the reverse lookup
+        # returns the district; the city must still get the city's (smaller) border, and the
+        # district search must not return the city.
+        district = {**NOMINATIM_CITY, "name": "Vadodara", "addresstype": "state_district", "place_rank": 12,
+                    "boundingbox": ["21.8", "22.7", "72.8", "73.8"]}
+        city = {**NOMINATIM_CITY, "addresstype": "city", "place_rank": 16}
+        replies = [io.BytesIO(json.dumps(x).encode()) for x in (district, [district, city])]
+        with mock.patch("urllib.request.urlopen", side_effect=replies):
+            r = self.get(at="22.3072,73.1812", kind="city", name="Vadodara")
+        self.assertEqual(r.json()["result"]["bbox"], [73.09, 22.21, 73.27, 22.39])  # the city
+        replies = [io.BytesIO(json.dumps(x).encode()) for x in (city, [city], [city, district])]
+        with mock.patch("urllib.request.urlopen", side_effect=replies) as m:
+            r = self.get(at="22.3072,73.1812", kind="district", name="Vadodara")
+        self.assertEqual(r.json()["result"]["bbox"], [72.8, 21.8, 73.8, 22.7])  # the district
+        self.assertIn("q=Vadodara+district", m.call_args_list[2][0][0].full_url)
+
+    def test_level_from_place_rank_when_no_addresstype(self):
+        state = {**NOMINATIM_CITY, "name": "Kerala", "addresstype": "", "place_rank": 8}
+        with mock.patch("urllib.request.urlopen", return_value=io.BytesIO(json.dumps(state).encode())):
+            r = self.get(at="10.5,76.2", kind="state", name="Kerala")
+        self.assertEqual(r.json()["result"]["level"], "state")
 
     def test_validation_and_outage(self):
         self.assertEqual(self.get(at="51.5,-0.12", kind="city").status_code, 400)  # outside India
