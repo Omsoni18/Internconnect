@@ -131,7 +131,8 @@ const UNAVAILABLE_LAYERS: [string, string, string][] = [
   ["bicycle", "Cycling routes", "No cycling map source is set up. Bike directions still work."],
 ];
 
-function LayersPanel({ layers, setLayers, onClose }: { layers: LayerState; setLayers: (l: LayerState) => void; onClose: () => void }) {
+function LayersPanel({ layers, setLayers, onClose, border }: { layers: LayerState; setLayers: (l: LayerState) => void; onClose: () => void;
+  border: { name: string; on: boolean; set: (on: boolean) => void } | null }) {
   const set = (patch: Partial<LayerState>) => setLayers({ ...layers, ...patch });
   return (
     <div className="map-layers-panel" role="dialog" aria-label="Map layers">
@@ -139,6 +140,15 @@ function LayersPanel({ layers, setLayers, onClose }: { layers: LayerState; setLa
         <b className="flex-grow-1">Map layers</b>
         <button type="button" className="btn btn-ghost btn-icon btn-sm" onClick={onClose} aria-label="Close layers"><i className="bi bi-x-lg" /></button>
       </div>
+      {border && (
+        <div className="map-layer-item">
+          <div className="form-check form-switch mb-0">
+            <input className="form-check-input" type="checkbox" role="switch" id="lyr-border" checked={border.on} onChange={(e) => border.set(e.target.checked)} />
+            <label className="form-check-label fw-semibold" htmlFor="lyr-border">Area border</label>
+          </div>
+          <div className="small text-muted">The red dashed outline of {border.name}, from OpenStreetMap.</div>
+        </div>
+      )}
       <div className="map-layer-item">
         <div className="form-check form-switch mb-0">
           <input className="form-check-input" type="checkbox" role="switch" id="lyr-heat" checked={layers.heatmap} onChange={(e) => set({ heatmap: e.target.checked })} />
@@ -671,6 +681,8 @@ export default function MapPage() {
   const [searched, setSearched] = useState<MapPlace | null>(null);
   const [area, setArea] = useState<SearchArea | null>(null);
   const [showBorder, setShowBorder] = useState(true);
+  // Back to no starting point: no distance sorting, radius or area outline.
+  const clearOrigin = () => { setOrigin(null); setOtherPlace(""); setArea(null); update({ radius: "" }, false); };
   const [streetView, setStreetView] = useState(false);
   const [layers, setLayers] = useState<LayerState>({ heatmap: false, heatOpacity: 0.75, terrain: false, terrainShade: 0.5 });
   const [layersOpen, setLayersOpen] = useState(false);
@@ -916,7 +928,7 @@ export default function MapPage() {
       <div className="map-detail">
         <div className="d-flex align-items-start gap-2">
           <div className="min-w-0 flex-grow-1"><h2 className="h5 mb-1">{selPlace.name}</h2><div className="small text-muted">{selPlace.address}</div></div>
-          <button type="button" className="btn btn-ghost btn-icon" onClick={() => { setSearched(null); select(null); }} aria-label="Close"><i className="bi bi-x-lg" /></button>
+          <button type="button" className="btn btn-ghost btn-icon" onClick={() => { setSearched(null); select(null); clearOrigin(); }} aria-label="Close"><i className="bi bi-x-lg" /></button>
         </div>
         <ActionBar target={selPlace} onRoute={() => setRouting(true)} />
         <WeatherCard at={selPlace.location} />
@@ -993,20 +1005,22 @@ export default function MapPage() {
             <button type="button" className={`btn btn-sm ${params.hiring ? "btn-primary" : "btn-outline-primary"}`} aria-pressed={!!params.hiring} onClick={() => update({ hiring: params.hiring ? "" : "1" })}>
               <i className="bi bi-briefcase me-1" />Hiring now
             </button>
-            <button type="button" className={`btn btn-sm ${origin?.label === "you" ? "btn-primary" : "btn-outline-primary"}`} onClick={nearMe} disabled={locating}>
+            <button type="button" className={`btn btn-sm ${origin?.label === "you" ? "btn-primary" : "btn-outline-primary"}`} aria-pressed={origin?.label === "you"}
+              onClick={() => (origin?.label === "you" ? clearOrigin() : nearMe())} disabled={locating}>
               {locating ? <span className="spinner-border spinner-border-sm me-1" /> : <i className="bi bi-crosshair me-1" />}Near me
             </button>
             {myPlaces.map((p) => (
               <button key={p.icon} type="button" className={`btn btn-sm ${origin?.label === p.label ? "btn-primary" : "btn-outline-primary"}`}
-                onClick={() => { setOrigin({ label: p.label, at: p.at }); setArea(null); }} title={`Distances from ${p.label}`}>
+                onClick={() => { if (origin?.label === p.label) clearOrigin(); else { setOrigin({ label: p.label, at: p.at }); setArea(null); } }} title={`Distances from ${p.label}`}>
                 <i className={`bi bi-${p.icon} me-1`} />{p.icon === "house-door" ? "Home" : "College"}
               </button>
             ))}
           </div>
-          <PlaceField label="Search around any city, town or village" hideLabel withMapResults clearable={false} className="mt-2 mb-0 place-field-sm"
+          <PlaceField label="Search around any city, town or village" hideLabel withMapResults className="mt-2 mb-0 place-field-sm"
             value={otherPlace} placeholder={origin && origin.label !== "you" ? `Around ${origin.label}` : "Search around any city, town or village…"}
             onChange={(id, p) => {
               setOtherPlace(id);
+              if (!id) { clearOrigin(); return; }
               if (p) {
                 setOrigin({ label: p.name, at: { lat: p.lat, lng: p.lng } });
                 showArea(p.name, { lat: p.lat, lng: p.lng }, p.kind);
@@ -1015,13 +1029,6 @@ export default function MapPage() {
             }} />
           <div className="map-filters d-flex flex-nowrap gap-2 mt-2">
             <RadiusSlider km={radius} onChange={(km) => setRadius(km ? String(km) : "")} />
-            {area && (area.outline || area.approxKm) && (
-              <button type="button" className={`btn btn-sm text-nowrap ${showBorder ? "btn-outline-danger" : "btn-ghost"}`} aria-pressed={showBorder}
-                onClick={() => setShowBorder(!showBorder)} title={showBorder ? "Hide the area border" : "Show the area border"}>
-                <i className="bi bi-bounding-box me-1" aria-hidden="true" />Border
-              </button>
-            )}
-            {origin && <button type="button" className="btn btn-sm btn-ghost text-nowrap text-truncate" style={{ maxWidth: "50%" }} onClick={() => { setOrigin(null); setOtherPlace(""); setArea(null); update({ radius: "" }, false); }} aria-label={`Clear location ${origin.label === "you" ? "(my location)" : origin.label}`}><i className="bi bi-x-lg me-1" />{origin.label === "you" ? "My location" : origin.label}</button>}
           </div>
           <div className="map-nearby mt-2" role="group" aria-label="Show nearby places">
             <span className="small text-muted me-1">Nearby:</span>
@@ -1080,7 +1087,8 @@ export default function MapPage() {
           layersOpen={layersOpen} setLayersOpen={setLayersOpen} layersOn={layers.heatmap || layers.terrain}
           measuring={measuring} setMeasuring={(on) => { setMeasuring(on); if (on) { setStreetView(false); toast("Tap points on the map to measure. Tap Area to measure a shape."); } }}
           streetView={streetView} setStreetView={(on) => { setStreetView(on); if (on) { setMeasuring(false); toast("Tap a street on the map to see street view there."); } }} />
-        {layersOpen && <LayersPanel layers={layers} setLayers={setLayers} onClose={() => setLayersOpen(false)} />}
+        {layersOpen && <LayersPanel layers={layers} setLayers={setLayers} onClose={() => setLayersOpen(false)}
+          border={area && (area.outline || area.approxKm) ? { name: area.label, on: showBorder, set: setShowBorder } : null} />}
         {!panel && (
           <button type="button" className="map-view-toggle" onClick={() => setSheetOpen(!sheetOpen)} aria-pressed={sheetOpen}>
             <i className={`bi bi-${sheetOpen ? "map" : "list-ul"} me-1`} />{sheetOpen ? "Map view" : "List view"}
