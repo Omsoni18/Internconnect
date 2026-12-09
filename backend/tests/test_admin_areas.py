@@ -102,6 +102,16 @@ class AdminAreaTests(BaseTestCase):
         r = self.client.get(self.url("/internships/"), {"area": self.district.id, "kind": "internship"}).json()
         self.assertEqual([x["title"] for x in r["results"]], ["Mapping Intern"])
 
+    def test_map_filters_by_work_type_and_duration(self):
+        from internships.models import Internship
+        Internship.objects.filter(title="Mapping Intern").update(internship_type="part_time", duration_months=2)
+        r = self.client.get(self.url("/companies/map/"), {"internship_type": "part_time"}).json()
+        self.assertEqual([c["name"] for c in r["results"]], ["Andheri Analytics"])
+        r = self.client.get(self.url("/companies/map/"), {"duration": "2"}).json()
+        self.assertEqual([c["name"] for c in r["results"]], ["Andheri Analytics"])
+        r = self.client.get(self.url("/companies/map/"), {"duration": "1"}).json()
+        self.assertEqual(r["results"], [])
+
     def test_coverage(self):
         c = self.client.get(self.url("/geo/areas/coverage/")).json()
         self.assertEqual(c["counts"], {"state": 1, "district": 1, "subdistrict": 1, "municipality": 0, "ward": 0})

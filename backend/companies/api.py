@@ -348,6 +348,7 @@ def map_companies(request):
     """Verified, active companies with a location, for the public map.
 
     Filters: q (company name / tagline), category (slug of an open listing's category),
+    internship_type / duration (months, at most) of a live listing, area (AdminArea id),
     hiring=1 (only companies with live internships), kind, city (id).
     Geographic (PostGIS, index-assisted): near=lat,lng orders nearest-first by the closest
     office (headquarters or any branch) and adds distance_km; radius_km=5..250 keeps only
@@ -373,6 +374,16 @@ def map_companies(request):
     city = request.query_params.get("city")
     if city and city.isdigit():
         qs = qs.filter(city_id=int(city))
+    # Only companies with a live listing of this work type / at most this many months.
+    itype = request.query_params.get("internship_type")
+    duration = request.query_params.get("duration")
+    if itype in Internship.Type.values or (duration and duration.isdigit()):
+        wanted = live
+        if itype in Internship.Type.values:
+            wanted = wanted.filter(internship_type=itype)
+        if duration and duration.isdigit():
+            wanted = wanted.filter(duration_months__lte=int(duration))
+        qs = qs.filter(id__in=wanted.values("company_id"))
     area = request.query_params.get("area")
     if area and area.isdigit():
         from core.areas import companies_in_area

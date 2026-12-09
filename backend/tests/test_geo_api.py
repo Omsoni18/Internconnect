@@ -373,3 +373,18 @@ class CityOutlineTests(BaseTestCase):
         from core.geo import _city_outline
         self.assertIsNone(_city_outline("Hyderabad", 25.39, 68.37))  # Hyderabad, Sindh-ish coordinates: not this one
         self.assertIsNotNone(_city_outline("Hyderabad", 17.385, 78.4867))
+
+
+class PincodeSearchTests(BaseTestCase):
+    def test_six_digit_pin_uses_postcode_search(self):
+        from django.core.cache import cache
+        cache.clear()
+        hit = [{"lat": "22.3149", "lon": "73.1691", "address": {"suburb": "Alkapuri", "city": "Vadodara", "state": "Gujarat"}}]
+        with mock.patch("urllib.request.urlopen", return_value=io.BytesIO(json.dumps(hit).encode())) as m:
+            r = self.client.get(self.url("/geo/search/"), {"q": "390 007"})
+        res = r.json()["results"]
+        self.assertEqual(res[0]["name"], "PIN 390007 · Alkapuri")
+        self.assertEqual((res[0]["label"], res[0]["type"]), ("Vadodara, Gujarat", "postcode"))
+        url = m.call_args[0][0].full_url
+        self.assertIn("postalcode=390007", url)
+        self.assertIn("countrycodes=in", url)

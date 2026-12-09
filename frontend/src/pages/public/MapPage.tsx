@@ -714,13 +714,20 @@ export default function MapPage() {
   const { meta } = useMeta();
   const toast = useToast();
   const [query, update] = useQueryState();
-  const params = { q: query.q || "", category: query.category || "", hiring: query.hiring || "", kind: query.kind || "", area: query.area || "" };
+  const params = { q: query.q || "", category: query.category || "", hiring: query.hiring || "", kind: query.kind || "", area: query.area || "",
+    internship_type: query.internship_type || "", duration: query.duration || "" };
   const radius = RADII.includes(Number(query.radius)) ? Number(query.radius) : 0;
   // Where distances are measured from: you (GPS), a searched place, or a chosen city. Sent to the
   // API rounded to ~100 m so PostGIS can filter by radius and sort nearest-first.
   const [origin, setOrigin] = useState<Origin | null>(null);
   const geo = origin ? { near: coarse(origin.at), radius_km: radius ? String(radius) : "" } : {};
-  const { data, error, loading, reload } = useApi<{ count: number; results: MapCompany[]; truncated: boolean }>("/companies/map/", { ...params, ...geo });
+  // Up to 500 companies load at once; past that (the API says "truncated") only those in view load,
+  // refreshed as the map moves, so the page never pulls every company.
+  const [viewBox, setViewBox] = useState("");
+  const [byView, setByView] = useState(false);
+  const { data, error, loading, reload } = useApi<{ count: number; results: MapCompany[]; truncated: boolean }>("/companies/map/",
+    { ...params, ...geo, ...(byView && !origin && viewBox ? { bbox: viewBox } : {}) });
+  useEffect(() => { if (data?.truncated && !origin && !byView) setByView(true); }, [data]); // eslint-disable-line react-hooks/exhaustive-deps
   const [q, setQ] = useState(params.q);
   const [focus, setFocus] = useState(false);
   const [me, setMe] = useState<LatLng | null>(null);
@@ -877,12 +884,12 @@ export default function MapPage() {
   const placeSeq = useRef(0);
   const loadPlaces = useCallback(async (bbox: [number, number, number, number] | null, z: number) => {
     const id = ++placeSeq.current;
-    if (!bbox || z < PLACES_MIN_ZOOM || params.hiring || params.kind) { setPlaces([]); return; }
+    if (!bbox || z < PLACES_MIN_ZOOM || params.hiring || params.kind || params.internship_type || params.duration) { setPlaces([]); return; }
     try {
       const r = await api<{ results: MapPlace[] }>("/places/map/", { params: { bbox: bbox.map((n) => n.toFixed(4)).join(","), q: params.q, category: params.category, ...(radius > 50 ? { near: geo.near } : geo) } });
       if (id === placeSeq.current) setPlaces(r.results);
     } catch { if (id === placeSeq.current) setPlaces([]); }
-  }, [params.q, params.category, params.hiring, params.kind, geo.near, geo.radius_km]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [params.q, params.category, params.hiring, params.kind, params.internship_type, params.duration, geo.near, geo.radius_km]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { loadPlaces(viewport.current, zoom); }, [loadPlaces]); // eslint-disable-line react-hooks/exhaustive-deps
   const vpTimer = useRef<number | undefined>(undefined);
   const kindsRef = useRef(nearbyKinds);
@@ -890,6 +897,10 @@ export default function MapPage() {
   const onViewport = useCallback((bbox: [number, number, number, number], z: number) => {
     viewport.current = bbox;
     setZoom(z);
+    // Padded, rounded view box: small pans reuse the same request (and its cache).
+    const r = (x: number, f: (n: number) => number) => (f(x * 10) / 10).toFixed(1);
+    const padX = (bbox[2] - bbox[0]) * 0.25, padY = (bbox[3] - bbox[1]) * 0.25;
+    setViewBox([r(bbox[0] - padX, Math.floor), r(bbox[1] - padY, Math.floor), r(bbox[2] + padX, Math.ceil), r(bbox[3] + padY, Math.ceil)].join(","));
     window.clearTimeout(vpTimer.current);
     vpTimer.current = window.setTimeout(() => { loadPlaces(bbox, z); loadAmenities(bbox, z, kindsRef.current); loadAdmin(bbox, z); }, 300);
   }, [loadPlaces]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -1125,6 +1136,14 @@ export default function MapPage() {
               <option value="internship">Internships</option>
               <option value="job">Jobs</option>
             </select>
+            <select className="form-select form-select-sm w-auto" value={params.internship_type} onChange={(e) => update({ internship_type: e.target.value })} aria-label="Work type">
+              <option value="">Any type</option>
+              {(meta?.choices.internship_type || []).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+            </select>
+            <select className="form-select form-select-sm w-auto" value={params.duration} onChange={(e) => update({ duration: e.target.value })} aria-label="Duration">
+              <option value="">Any duration</option>
+              {(meta?.choices.duration || []).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+            </select>
             <button type="button" className={`btn btn-sm ${params.hiring ? "btn-primary" : "btn-outline-primary"}`} aria-pressed={!!params.hiring} onClick={() => update({ hiring: params.hiring ? "" : "1" })}>
               <i className="bi bi-briefcase me-1" />Hiring now
             </button>
@@ -1210,7 +1229,7 @@ export default function MapPage() {
           onContext={onContext} initialView={initialView} rememberView startAt={startAt}
           admin={admin} adminOn={adminOn} selectedArea={areaSel?.id ?? (params.area ? Number(params.area) : null)} onAreaClick={(id) => pickArea(id)} fitBox={fitBox}
           onSelect={(s) => select(s)} onViewport={onViewport}
-          fitKey={`${params.q}|${params.category}|${params.hiring}|${params.kind}|${params.area}|${!!data}|${origin ? `${origin.at.lat},${origin.at.lng}` : ""}|${radius}|${resetN}`}
+          fitKey={`${params.q}|${params.category}|${params.hiring}|${params.kind}|${params.internship_type}|${params.duration}|${params.area}|${!!data}|${origin ? `${origin.at.lat},${origin.at.lng}` : ""}|${radius}|${resetN}`}
         />
         <MapControls styleKey={styleKey} setStyleKey={setStyleKey} tilt={tilt} setTilt={setTilt} onReset={() => { setTilt(false); setResetN((n) => n + 1); }}
           layersOpen={layersOpen} setLayersOpen={setLayersOpen} layersOn={layers.heatmap || layers.terrain}

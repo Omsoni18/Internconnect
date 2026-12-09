@@ -120,6 +120,30 @@ def _area_kind(p):
     return ""
 
 
+def _pincode(pin):
+    """A 6-digit Indian PIN code -> the area it covers. Photon doesn't index postcodes well, so this
+    asks Nominatim's structured postcode search (a full code only, never per keystroke: its usage
+    policy forbids autocomplete), cached for 30 days."""
+    url = f"{settings.BOUNDARY_URL.rstrip('/')}/search?" + urllib.parse.urlencode(
+        {"postalcode": pin, "countrycodes": "in", "format": "jsonv2", "addressdetails": 1, "limit": 3})
+
+    def run():
+        out = []
+        for hit in (_nominatim(url) or [])[:3]:
+            try:
+                lat_, lng_ = float(hit["lat"]), float(hit["lon"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            a = hit.get("address") or {}
+            place = a.get("suburb") or a.get("city") or a.get("town") or a.get("village") or a.get("county") or ""
+            out.append({"name": f"PIN {pin}" + (f" · {place}" if place else ""),
+                        "label": ", ".join(x for x in (a.get("city") or a.get("town") or a.get("county"), a.get("state")) if x),
+                        "lat": lat_, "lng": lng_, "type": "postcode", "area": "", "osm": ""})
+        return out
+
+    return _cached(url, 60 * 60 * 24 * 30, run)
+
+
 @api_view(["GET"])
 @permission_classes([AllowAny])
 @throttle_classes([GeoThrottle])
@@ -127,6 +151,8 @@ def search(request):
     q = (request.query_params.get("q") or "").strip()[:120]
     if len(q) < 3:
         return Response({"results": []})
+    if re.fullmatch(r"[1-9]\d{2}\s?\d{3}", q):
+        return Response({"results": _pincode(q.replace(" ", ""))})
     params = {"q": q, "limit": 6, "lang": "en", "bbox": ",".join(map(str, INDIA_BBOX))}
     near = request.query_params.get("near")
     if near:
