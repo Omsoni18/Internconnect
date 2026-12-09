@@ -57,6 +57,7 @@ class InternshipSearchForm(forms.Form):
         queryset=City.objects.all(), required=False, empty_label="Choose a city", label="Distance from"
     )
     district = forms.CharField(required=False, max_length=100)
+    area = forms.IntegerField(required=False, min_value=1, help_text="Administrative area id (map borders)")
     near_point = forms.CharField(required=False, max_length=40, help_text="lat,lng - distance from an exact spot")
     paid = forms.ChoiceField(choices=PAID_CHOICES, required=False, label="Paid / unpaid")
     stipend_min = forms.TypedChoiceField(choices=STIPEND_CHOICES, required=False, coerce=int, empty_value=None,
@@ -141,6 +142,14 @@ def within_expression(origin, km):
             | (Q(branch__isnull=True, city__isnull=False) & ~_AT_HQ & Q(DWithin(field_point("city__"), o, km))))
 
 
+def in_area_expression(area_id):
+    """Listings whose office (as in distance_expression) lies inside an administrative area's border."""
+    from core.spatial import InArea, field_point
+    return ((Q(branch__isnull=False) & Q(InArea(field_point("branch__"), area_id)))
+            | (Q(branch__isnull=True) & _AT_HQ & Q(InArea(field_point("company__"), area_id)))
+            | (Q(branch__isnull=True, city__isnull=False) & ~_AT_HQ & Q(InArea(field_point("city__"), area_id))))
+
+
 def search_internships(params, base_qs=None):
     """Apply cleaned search params (dict) to the live internship queryset."""
     qs = (base_qs if base_qs is not None else Internship.objects.live()).select_related(
@@ -189,6 +198,8 @@ def search_internships(params, base_qs=None):
         qs = qs.filter(city__state=p["state"])
     if p.get("district"):
         qs = qs.filter(city__district__iexact=p["district"])
+    if p.get("area"):
+        qs = qs.filter(in_area_expression(p["area"]))
     if p.get("paid") == "paid":
         qs = qs.filter(is_paid=True)
     elif p.get("paid") == "unpaid":

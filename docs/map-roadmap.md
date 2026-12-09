@@ -118,6 +118,15 @@ Status labels:
    - voice search where the browser supports it (Chrome, Edge); the site's Permissions-Policy now allows the microphone for this site only
    - weather and air quality card (Open-Meteo) on a selected company, place or dropped pin. Off until `WEATHER_ENABLED=True`: Open-Meteo's free API is for non-commercial use; a commercial site needs their paid plan or a self-hosted Open-Meteo (`WEATHER_URL`, `AIR_QUALITY_URL`).
 
+7. **City limits (done):** OpenStreetMap has many Indian cities (e.g. Vadodara) only as a point. For 25 cities the map draws the municipal corporation limit from DataMeet's Municipal Spatial Data (CC BY 4.0; credited on the map and in the Layers panel), built by `scripts/build_city_outlines.py` into `backend/data/city_outlines.geojson`. Some limits are older than recent expansions (Vadodara's is before 2020). Google's borders are not used: its terms forbid copying its data.
+
+8. **Administrative borders (stage 1: Gujarat):**
+   - Data: `scripts/build_admin_areas.py` turns the OpenStreetMap boundary relations from the monthly "OSM offices" job into `backend/data/osm/admin_areas.json.gz`; `import_admin_areas` loads it into `core.AdminArea` (PostGIS `geom` + GiST index) on boot. Each area stores source, licence, verification (community / municipal), dataset version, LGD code when tagged, and parents.
+   - Coverage: states and districts for all of India; talukas (admin_level 6), city limits (8) and wards (9) for Gujarat only (`DETAIL_STATES` in the workflow adds more states). Plus DataMeet municipal limits for 25 cities.
+   - API: `/geo/areas/?level=&bbox=` (outlines), `/geo/areas/<id>/` (type, parents, km², sub-areas, companies / internships / jobs inside, coverage), `/geo/areas/coverage/`; `area=<id>` filters `/companies/map/` and `/internships/` with PostGIS ST_Intersects.
+   - Map: separate line and label layers per level with zoom bands (states always; districts from z5.5, talukas z8, city limits z9.5, wards z12.5), hover tint and an orange selected outline via feature-state, an area panel with "Show companies here" and links to Internships / Jobs filtered to the area. The Layers panel switches borders off.
+   - Not yet: nationwide talukas, village and locality borders (not loaded: too many for this stage), vector tiles (GeoJSON by viewport is enough at this size).
+
 ### Still unavailable (no provider configured; never faked)
 - **Routing:** transit directions, live traffic, and avoiding tolls, highways or ferries.
 - **Map layers:** terrain and cycling/transit layers.

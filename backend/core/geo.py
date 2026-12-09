@@ -10,6 +10,7 @@ for car / bike / foot routes. No Google services are used.
 Both are free community services meant for moderate use; for heavy traffic point
 GEOCODER_URL / ROUTER_URL at your own Photon / OSRM servers or a paid provider.
 """
+import functools
 import hashlib
 import json
 import logging
@@ -17,6 +18,7 @@ import re
 import urllib.error
 import urllib.parse
 import urllib.request
+from pathlib import Path
 
 from django.conf import settings
 from django.core.cache import cache
@@ -118,6 +120,30 @@ def _area_kind(p):
     return ""
 
 
+def _pincode(pin):
+    """A 6-digit Indian PIN code -> the area it covers. Photon doesn't index postcodes well, so this
+    asks Nominatim's structured postcode search (a full code only, never per keystroke: its usage
+    policy forbids autocomplete), cached for 30 days."""
+    url = f"{settings.BOUNDARY_URL.rstrip('/')}/search?" + urllib.parse.urlencode(
+        {"postalcode": pin, "countrycodes": "in", "format": "jsonv2", "addressdetails": 1, "limit": 3})
+
+    def run():
+        out = []
+        for hit in (_nominatim(url) or [])[:3]:
+            try:
+                lat_, lng_ = float(hit["lat"]), float(hit["lon"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            a = hit.get("address") or {}
+            place = a.get("suburb") or a.get("city") or a.get("town") or a.get("village") or a.get("county") or ""
+            out.append({"name": f"PIN {pin}" + (f" · {place}" if place else ""),
+                        "label": ", ".join(x for x in (a.get("city") or a.get("town") or a.get("county"), a.get("state")) if x),
+                        "lat": lat_, "lng": lng_, "type": "postcode", "area": "", "osm": ""})
+        return out
+
+    return _cached(url, 60 * 60 * 24 * 30, run)
+
+
 @api_view(["GET"])
 @permission_classes([AllowAny])
 @throttle_classes([GeoThrottle])
@@ -125,6 +151,8 @@ def search(request):
     q = (request.query_params.get("q") or "").strip()[:120]
     if len(q) < 3:
         return Response({"results": []})
+    if re.fullmatch(r"[1-9]\d{2}\s?\d{3}", q):
+        return Response({"results": _pincode(q.replace(" ", ""))})
     params = {"q": q, "limit": 6, "lang": "en", "bbox": ",".join(map(str, INDIA_BBOX))}
     near = request.query_params.get("near")
     if near:
@@ -331,6 +359,27 @@ def _nominatim(url):
     return _fetch(url)
 
 
+@functools.lru_cache(maxsize=1)
+def _city_outlines():
+    """Municipal corporation limits for 25 Indian cities that OpenStreetMap has only as a point
+    (built by scripts/build_city_outlines.py from DataMeet's Municipal Spatial Data, CC BY 4.0)."""
+    path = Path(settings.BASE_DIR) / "data" / "city_outlines.geojson"
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))["features"]
+    except (OSError, ValueError, KeyError):
+        return []
+
+
+def _city_outline(name, lat, lng):
+    for f in _city_outlines():
+        p = f["properties"]
+        w, s, e, n = p["bbox"]
+        if any(_same_place(x, name) for x in p["names"]) and w - 0.05 <= lng <= e + 0.05 and s - 0.05 <= lat <= n + 0.05:
+            return {"name": p["names"][0], "label": f"{p['names'][0]}, {p['state']}, India", "type": "city", "level": "city",
+                    "bbox": p["bbox"], "geometry": f["geometry"], "source": p["source"]}
+    return None
+
+
 def _norm(name):
     return "".join(ch for ch in (name or "").lower() if ch.isalnum())
 
@@ -357,7 +406,8 @@ def _area(data):
 # What level an OpenStreetMap area is, from Nominatim's addresstype (or, failing that, place_rank):
 # a city's own border must not be swapped for its district's, nor a district's for its state's.
 _ADDRESS_LEVEL = {"state": "state", "union_territory": "state",
-                  "state_district": "district", "county": "district", "district": "district",
+                  "state_district": "district", "district": "district",
+                  "county": "subdistrict",  # Nominatim's name for India's admin_level 6 (taluka / tehsil)
                   "city": "city", "town": "city", "municipality": "city",
                   "village": "village", "hamlet": "village", "suburb": "village", "neighbourhood": "village",
                   "quarter": "village", "borough": "village", "city_district": "village", "locality": "village",
@@ -438,6 +488,10 @@ def boundary(request):
         # approximate circle instead.
         return None
 
+    if kind in ("city", "town") and name:
+        local = _city_outline(name, lat, lng)
+        if local:
+            return Response({"result": local, "approx_km": None})
     key = "v2|" + reverse_url + "|" + _norm(name) + "|" + osm  # v2: level-checked (older entries could be a district)
     result = _cached(key, 60 * 60 * 24 * 30, run)
     return Response({"result": result, "approx_km": None if result else APPROX_AREA_KM[kind]})

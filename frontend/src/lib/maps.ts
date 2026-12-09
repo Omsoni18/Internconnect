@@ -91,6 +91,8 @@ export function styleFor(key: MapStyleKey): string | object {
   if (key !== "satellite") return MAP_STYLES[key];
   return {
     version: 8,
+    // Fonts for our own labels (area names) on top of the photo.
+    glyphs: env.VITE_MAP_GLYPHS || "https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf",
     sources: {
       sat: { type: "raster", tiles: [SAT_TILES], tileSize: 256, maxzoom: 19, attribution: SAT_ATTRIBUTION },
       roads: { type: "raster", tiles: [SAT_ROADS], tileSize: 256, maxzoom: 19 },

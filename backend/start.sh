@@ -36,6 +36,10 @@ fi
   if [ -f data/osm/amenities.json.gz ]; then
     python manage.py import_amenities --file data/osm/amenities.json.gz 2>&1 | sed 's/^/[amenities] /'
   fi
+  # State, district, taluka, city and ward borders (same monthly job); a no-op when unchanged.
+  if [ -f data/osm/admin_areas.json.gz ]; then
+    python manage.py import_admin_areas --file data/osm/admin_areas.json.gz 2>&1 | sed 's/^/[borders] /'
+  fi
 ) &
 echo "Background imports started (India places, then OpenStreetMap offices)"
 exec gunicorn config.wsgi:application \

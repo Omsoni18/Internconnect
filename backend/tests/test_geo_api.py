@@ -108,8 +108,13 @@ NOMINATIM_CITY = {"name": "Vadodara", "display_name": "Vadodara, Vadodara Distri
 
 
 class BoundaryTests(BaseTestCase):
+    """OpenStreetMap lookups (the bundled municipal limits are switched off here)."""
+
     def setUp(self):
         super().setUp()
+        patcher = mock.patch("core.geo._city_outlines", return_value=[])
+        patcher.start()
+        self.addCleanup(patcher.stop)
         from django.core.cache import cache
         cache.clear()
 
@@ -348,3 +353,38 @@ class WeatherTests(BaseTestCase):
             with mock.patch("urllib.request.urlopen", side_effect=TimeoutError("slow")):
                 self.assertEqual(self.get().status_code, 503)
             self.assertEqual(self.get("51.5,-0.12").status_code, 400)
+
+
+class CityOutlineTests(BaseTestCase):
+    def test_city_with_only_a_point_in_osm_gets_its_municipal_limit(self):
+        from django.core.cache import cache
+        cache.clear()
+        with mock.patch("urllib.request.urlopen") as m:
+            r = self.client.get(self.url("/geo/boundary/"), {"at": "22.3072,73.1812", "kind": "city", "name": "Vadodara"})
+            baroda = self.client.get(self.url("/geo/boundary/"), {"at": "22.30,73.19", "kind": "city", "name": "Baroda"})
+        res = r.json()["result"]
+        self.assertEqual((res["name"], res["level"]), ("Vadodara", "city"))
+        self.assertIn(res["geometry"]["type"], ("Polygon", "MultiPolygon"))
+        self.assertIn("DataMeet", res["source"])
+        self.assertEqual(baroda.json()["result"]["name"], "Vadodara")  # other names work too
+        m.assert_not_called()  # no Nominatim request for these
+
+    def test_same_name_elsewhere_is_not_matched(self):
+        from core.geo import _city_outline
+        self.assertIsNone(_city_outline("Hyderabad", 25.39, 68.37))  # Hyderabad, Sindh-ish coordinates: not this one
+        self.assertIsNotNone(_city_outline("Hyderabad", 17.385, 78.4867))
+
+
+class PincodeSearchTests(BaseTestCase):
+    def test_six_digit_pin_uses_postcode_search(self):
+        from django.core.cache import cache
+        cache.clear()
+        hit = [{"lat": "22.3149", "lon": "73.1691", "address": {"suburb": "Alkapuri", "city": "Vadodara", "state": "Gujarat"}}]
+        with mock.patch("urllib.request.urlopen", return_value=io.BytesIO(json.dumps(hit).encode())) as m:
+            r = self.client.get(self.url("/geo/search/"), {"q": "390 007"})
+        res = r.json()["results"]
+        self.assertEqual(res[0]["name"], "PIN 390007 · Alkapuri")
+        self.assertEqual((res[0]["label"], res[0]["type"]), ("Vadodara, Gujarat", "postcode"))
+        url = m.call_args[0][0].full_url
+        self.assertIn("postalcode=390007", url)
+        self.assertIn("countrycodes=in", url)

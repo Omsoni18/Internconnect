@@ -660,3 +660,12 @@ img, video, iframe { max-width: 100%; }
 .hover-card .hc-open { color: #137333; font-weight: 600; }
 .hover-card .hc-list { margin: .2rem 0 0; padding-left: 1.1rem; }
 .hover-card .hc-foot { margin-top: .45rem; padding-top: .35rem; border-top: 1px solid var(--ic-grey-200); color: var(--ic-blue-700, #1a56b8); font-weight: 600; font-size: .76rem; }
+
+/* Selected administrative area */
+.area-panel .area-badge { background: #fff1e6; color: #b45309; font-weight: 600; }
+.area-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: .4rem; }
+.area-stats > div { background: var(--ic-blue-50); border-radius: 10px; padding: .45rem .5rem; text-align: center; }
+.area-stats b { display: block; font-size: 1.05rem; }
+.area-stats span { font-size: .72rem; color: var(--ic-muted); }
+.area-children { display: flex; flex-wrap: wrap; gap: .25rem; max-height: 170px; overflow-y: auto; }
+.area-children .btn { border: 1px solid var(--ic-grey-200); border-radius: 999px; padding: .1rem .6rem; font-size: .8rem; }

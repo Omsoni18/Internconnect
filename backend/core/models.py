@@ -183,3 +183,50 @@ class Amenity(models.Model):
 
     def __str__(self):
         return f"{self.name} ({self.get_kind_display()})"
+
+
+class AdminArea(models.Model):
+    """An administrative area with its real border: state, district, sub-district (taluka / tehsil),
+    city or municipal limit, or ward. Built from OpenStreetMap (ODbL) by the monthly OSM job and,
+    for some city limits, DataMeet's municipal data (CC BY 4.0); see ``import_admin_areas``.
+
+    The border lives in a PostGIS ``geom`` column (added by the migration, not a Django field) so
+    "which companies are inside this district" is one indexed ST_Contains query; ``geojson`` holds
+    the same simplified outline for drawing on the map. Only published borders are stored: places
+    without one simply have no row (the map says so instead of drawing a guess).
+    """
+
+    class Level(models.TextChoices):
+        STATE = "state", "State / Union Territory"
+        DISTRICT = "district", "District"
+        SUBDISTRICT = "subdistrict", "Taluka / Tehsil"
+        MUNICIPALITY = "municipality", "City / municipal limit"
+        WARD = "ward", "Ward"
+
+    key = models.CharField(max_length=40, unique=True, help_text="Source id, e.g. relation:1949080")
+    level = models.CharField(max_length=14, choices=Level.choices, db_index=True)
+    name = models.CharField(max_length=150)
+    name_local = models.CharField(max_length=150, blank=True)
+    parent = models.ForeignKey("self", null=True, blank=True, on_delete=models.SET_NULL, related_name="children")
+    state = models.ForeignKey("self", null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    district = models.ForeignKey("self", null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    lgd_code = models.CharField("Local Government Directory code", max_length=20, blank=True)
+    wikidata = models.CharField(max_length=20, blank=True)
+    west = models.FloatField()
+    south = models.FloatField()
+    east = models.FloatField()
+    north = models.FloatField()
+    area_km2 = models.FloatField(null=True, blank=True)
+    geojson = models.TextField(help_text="Simplified outline (GeoJSON geometry) for drawing")
+    source = models.CharField(max_length=160)
+    license = models.CharField(max_length=40)
+    verification = models.CharField(max_length=20, help_text="community (OpenStreetMap) or municipal (official ward maps)")
+    dataset_version = models.CharField(max_length=20)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["level", "name"]
+        indexes = [models.Index(fields=["level", "west", "south", "east", "north"], name="adminarea_level_bbox")]
+
+    def __str__(self):
+        return f"{self.name} ({self.get_level_display()})"
