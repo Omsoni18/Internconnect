@@ -118,6 +118,8 @@ Status labels:
    - voice search where the browser supports it (Chrome, Edge); the site's Permissions-Policy now allows the microphone for this site only
    - weather and air quality card (Open-Meteo) on a selected company, place or dropped pin. Off until `WEATHER_ENABLED=True`: Open-Meteo's free API is for non-commercial use; a commercial site needs their paid plan or a self-hosted Open-Meteo (`WEATHER_URL`, `AIR_QUALITY_URL`).
 
+7. **City limits (done):** OpenStreetMap has many Indian cities (e.g. Vadodara) only as a point. For 25 cities the map draws the municipal corporation limit from DataMeet's Municipal Spatial Data (CC BY 4.0; credited on the map and in the Layers panel), built by `scripts/build_city_outlines.py` into `backend/data/city_outlines.geojson`. Some limits are older than recent expansions (Vadodara's is before 2020). Google's borders are not used: its terms forbid copying its data.
+
 ### Still unavailable (no provider configured; never faked)
 - **Routing:** transit directions, live traffic, and avoiding tolls, highways or ferries.
 - **Map layers:** terrain and cycling/transit layers.

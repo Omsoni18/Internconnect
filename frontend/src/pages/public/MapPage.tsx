@@ -132,7 +132,7 @@ const UNAVAILABLE_LAYERS: [string, string, string][] = [
 ];
 
 function LayersPanel({ layers, setLayers, onClose, border }: { layers: LayerState; setLayers: (l: LayerState) => void; onClose: () => void;
-  border: { name: string; on: boolean; set: (on: boolean) => void } | null }) {
+  border: { name: string; on: boolean; set: (on: boolean) => void; source?: string; approx?: boolean } | null }) {
   const set = (patch: Partial<LayerState>) => setLayers({ ...layers, ...patch });
   return (
     <div className="map-layers-panel" role="dialog" aria-label="Map layers">
@@ -146,7 +146,12 @@ function LayersPanel({ layers, setLayers, onClose, border }: { layers: LayerStat
             <input className="form-check-input" type="checkbox" role="switch" id="lyr-border" checked={border.on} onChange={(e) => border.set(e.target.checked)} />
             <label className="form-check-label fw-semibold" htmlFor="lyr-border">Area border</label>
           </div>
-          <div className="small text-muted">The red dashed outline of {border.name}, from OpenStreetMap.</div>
+          <div className="small text-muted">
+            {border.approx ? `An approximate area around ${border.name}: OpenStreetMap has no border for it.`
+              : <>The red dotted outline of {border.name}. Source: {border.source
+                ? <a href="https://github.com/datameet/Municipal_Spatial_Data" target="_blank" rel="noopener noreferrer">{border.source}</a>
+                : "OpenStreetMap"}.</>}
+          </div>
         </div>
       )}
       <div className="map-layer-item">
@@ -737,9 +742,9 @@ export default function MapPage() {
     setArea({ label, at, outline: null, bbox: null, pin, approxKm: null });
     setShowBorder(true);
     if (!k) return;  // a street, shop or building: just the pin
-    api<{ result: { geometry: any; bbox: [number, number, number, number] } | null; approx_km: number | null }>("/geo/boundary/", { params: { at: `${at.lat},${at.lng}`, kind: k, name: label, ...(osm ? { osm } : {}) } })
+    api<{ result: { geometry: any; bbox: [number, number, number, number]; source?: string } | null; approx_km: number | null }>("/geo/boundary/", { params: { at: `${at.lat},${at.lng}`, kind: k, name: label, ...(osm ? { osm } : {}) } })
       .then((r) => setArea((cur) => (cur && cur.at.lat === at.lat && cur.at.lng === at.lng
-        ? (r.result ? { ...cur, outline: r.result.geometry, bbox: r.result.bbox } : { ...cur, approxKm: r.approx_km })
+        ? (r.result ? { ...cur, outline: r.result.geometry, bbox: r.result.bbox, source: r.result.source } : { ...cur, approxKm: r.approx_km })
         : cur)))
       .catch(() => { /* the pin alone is fine */ });
   };
@@ -1088,7 +1093,7 @@ export default function MapPage() {
           measuring={measuring} setMeasuring={(on) => { setMeasuring(on); if (on) { setStreetView(false); toast("Tap points on the map to measure. Tap Area to measure a shape."); } }}
           streetView={streetView} setStreetView={(on) => { setStreetView(on); if (on) { setMeasuring(false); toast("Tap a street on the map to see street view there."); } }} />
         {layersOpen && <LayersPanel layers={layers} setLayers={setLayers} onClose={() => setLayersOpen(false)}
-          border={area && (area.outline || area.approxKm) ? { name: area.label, on: showBorder, set: setShowBorder } : null} />}
+          border={area && (area.outline || area.approxKm) ? { name: area.label, on: showBorder, set: setShowBorder, source: area.source, approx: !area.outline } : null} />}
         {!panel && (
           <button type="button" className="map-view-toggle" onClick={() => setSheetOpen(!sheetOpen)} aria-pressed={sheetOpen}>
             <i className={`bi bi-${sheetOpen ? "map" : "list-ul"} me-1`} />{sheetOpen ? "Map view" : "List view"}

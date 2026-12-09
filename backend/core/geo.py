@@ -10,6 +10,7 @@ for car / bike / foot routes. No Google services are used.
 Both are free community services meant for moderate use; for heavy traffic point
 GEOCODER_URL / ROUTER_URL at your own Photon / OSRM servers or a paid provider.
 """
+import functools
 import hashlib
 import json
 import logging
@@ -17,6 +18,7 @@ import re
 import urllib.error
 import urllib.parse
 import urllib.request
+from pathlib import Path
 
 from django.conf import settings
 from django.core.cache import cache
@@ -331,6 +333,27 @@ def _nominatim(url):
     return _fetch(url)
 
 
+@functools.lru_cache(maxsize=1)
+def _city_outlines():
+    """Municipal corporation limits for 25 Indian cities that OpenStreetMap has only as a point
+    (built by scripts/build_city_outlines.py from DataMeet's Municipal Spatial Data, CC BY 4.0)."""
+    path = Path(settings.BASE_DIR) / "data" / "city_outlines.geojson"
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))["features"]
+    except (OSError, ValueError, KeyError):
+        return []
+
+
+def _city_outline(name, lat, lng):
+    for f in _city_outlines():
+        p = f["properties"]
+        w, s, e, n = p["bbox"]
+        if any(_same_place(x, name) for x in p["names"]) and w - 0.05 <= lng <= e + 0.05 and s - 0.05 <= lat <= n + 0.05:
+            return {"name": p["names"][0], "label": f"{p['names'][0]}, {p['state']}, India", "type": "city", "level": "city",
+                    "bbox": p["bbox"], "geometry": f["geometry"], "source": p["source"]}
+    return None
+
+
 def _norm(name):
     return "".join(ch for ch in (name or "").lower() if ch.isalnum())
 
@@ -438,6 +461,10 @@ def boundary(request):
         # approximate circle instead.
         return None
 
+    if kind in ("city", "town") and name:
+        local = _city_outline(name, lat, lng)
+        if local:
+            return Response({"result": local, "approx_km": None})
     key = "v2|" + reverse_url + "|" + _norm(name) + "|" + osm  # v2: level-checked (older entries could be a district)
     result = _cached(key, 60 * 60 * 24 * 30, run)
     return Response({"result": result, "approx_km": None if result else APPROX_AREA_KM[kind]})

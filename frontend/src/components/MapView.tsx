@@ -164,7 +164,7 @@ export const AMENITY_STYLE: Record<string, { color: string; icon: string; label:
 
 /** A searched place: a pin, plus its outline when OpenStreetMap has one (city / town / village boundary),
  * or an approximate circle of approxKm when it only has a point. */
-export type SearchArea = { at: LatLng; label: string; outline: any | null; bbox: [number, number, number, number] | null; pin: boolean; approxKm?: number | null };
+export type SearchArea = { at: LatLng; label: string; outline: any | null; bbox: [number, number, number, number] | null; pin: boolean; approxKm?: number | null; source?: string };
 
 export function ExploreMap({ companies, places, selection, onSelect, me, fitKey, route, styleKey, tilt, onViewport, circle, focus, area, streetView = false, onStreetViewDone, follow = null, amenities = [], onAmenity, heatmap = false,
   heatOpacity = 0.75, terrain = false, terrainShade = 0.5, measuring = false, onMeasuringChange, onContext, initialView = null, rememberView = false, startAt = null }: {
@@ -248,12 +248,13 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
     }
     if (!m.getSource("area")) {
       // Outline of the searched city / town / village, under everything else we draw.
-      m.addSource("area", { type: "geojson", data: areaData.current });
-      // An approximate area (no border in OpenStreetMap) is drawn fainter, with a finer dash.
-      m.addLayer({ id: "area-fill", type: "fill", source: "area", paint: { "fill-color": "#e5383b", "fill-opacity": ["case", ["==", ["get", "approx"], 1], 0.03, 0.05] } });
-      m.addLayer({ id: "area-line", type: "line", source: "area", layout: { "line-join": "round" },
-        paint: { "line-color": "#e5383b", "line-opacity": ["case", ["==", ["get", "approx"], 1], 0.6, 1],
-          "line-width": ["interpolate", ["linear"], ["zoom"], 6, 1.5, 14, 3], "line-dasharray": [3, 2] } });
+      m.addSource("area", { type: "geojson", data: areaData.current,
+        attribution: '<a href="https://github.com/datameet/Municipal_Spatial_Data" target="_blank" rel="noopener">City limits: DataMeet (CC BY 4.0)</a>' });
+      // Like a printed map: a red dotted line, no fill. An approximate area is fainter.
+      m.addLayer({ id: "area-fill", type: "fill", source: "area", paint: { "fill-color": "#e5383b", "fill-opacity": ["case", ["==", ["get", "approx"], 1], 0.03, 0] } });
+      m.addLayer({ id: "area-line", type: "line", source: "area", layout: { "line-join": "round", "line-cap": "round" },
+        paint: { "line-color": "#d93025", "line-opacity": ["case", ["==", ["get", "approx"], 1], 0.55, 0.95],
+          "line-width": ["interpolate", ["linear"], ["zoom"], 6, 2, 12, 3, 16, 4], "line-dasharray": [0.1, 2] } });
     }
     if (!m.getSource("heat")) {
       // Opportunity heatmap: brighter where more internships and jobs are open.
