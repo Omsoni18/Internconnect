@@ -1,0 +1,108 @@
+import gzip
+import json
+import tempfile
+from io import StringIO
+
+from django.core.management import call_command
+
+from core.models import AdminArea, DataImport
+
+from .helpers import BaseTestCase
+
+
+def square(w, s, e, n):
+    return {"type": "Polygon", "coordinates": [[[w, s], [e, s], [e, n], [w, n], [w, s]]]}
+
+
+def area(key, level, name, box, parents=None, **kw):
+    return {"key": key, "level": level, "name": name, "bbox": list(box), "geometry": square(*box),
+            "parents": parents or {}, "source": "OpenStreetMap contributors", "license": "ODbL 1.0",
+            "verification": "community", "version": "2026-12-01", **kw}
+
+
+STATE = area("relation:1", "state", "Maharashtra", (72.0, 15.6, 80.9, 22.0))
+DISTRICT = area("relation:2", "district", "Mumbai Suburban", (72.75, 19.0, 73.0, 19.3), {"state": "relation:1"})
+TALUKA = area("relation:3", "subdistrict", "Andheri", (72.8, 19.08, 72.9, 19.15),
+              {"district": "relation:2", "state": "relation:1"}, lgd="4000")
+PAYLOAD = {"version": "2026-12-01", "counts": {"state": 1, "district": 1, "subdistrict": 1},
+           "areas": [STATE, DISTRICT, TALUKA]}
+
+
+class AdminAreaTests(BaseTestCase):
+    def import_payload(self, payload=PAYLOAD):
+        with tempfile.NamedTemporaryFile(suffix=".json.gz", delete=False) as fh:
+            path = fh.name
+        with gzip.open(path, "wt", encoding="utf-8") as fh:
+            json.dump(payload, fh)
+        out = StringIO()
+        call_command("import_admin_areas", "--file", path, stdout=out)
+        return out.getvalue()
+
+    def setUp(self):
+        super().setUp()
+        self.import_payload()
+        self.state, self.district, self.taluka = (AdminArea.objects.get(key=k) for k in ("relation:1", "relation:2", "relation:3"))
+        # One company pinned inside the district, one in Pune (same state, other district).
+        self.inside = self.make_company("a@in.in", "Andheri Analytics")
+        cp = self.inside.company_profile
+        cp.latitude, cp.longitude = 19.11, 72.85
+        cp.save()
+        self.outside = self.make_company("p@pune.in", "Pune Works")
+        cp = self.outside.company_profile
+        cp.city = self.pune
+        cp.save()
+        self.make_internship(self.inside, title="Mapping Intern")
+        self.make_internship(self.inside, title="GIS Analyst", kind="job")
+        self.make_internship(self.outside, title="Pune Intern", city=self.pune)
+
+    def test_import_links_parents_and_computes_size(self):
+        self.assertEqual((self.taluka.parent, self.taluka.district, self.taluka.state), (self.district, self.district, self.state))
+        self.assertEqual(self.district.parent, self.state)
+        self.assertAlmostEqual(self.district.area_km2, 0.25 * 0.3 * 111.32 ** 2 * 0.945, delta=40)
+        self.assertEqual(self.taluka.lgd_code, "4000")
+        # Same file again: nothing to do. A newer file updates and removes.
+        self.assertIn("up to date", self.import_payload())
+        smaller = {**PAYLOAD, "areas": [STATE, {**DISTRICT, "name": "Mumbai Suburban District"}]}
+        out = self.import_payload(smaller)
+        self.assertIn("0 added, 1 updated, 1 removed", out)
+        self.assertFalse(AdminArea.objects.filter(key="relation:3").exists())
+        self.assertTrue(DataImport.objects.filter(key="admin-areas").exists())
+
+    def test_shapes_by_level_and_view(self):
+        r = self.client.get(self.url("/geo/areas/"), {"level": "district,subdistrict", "bbox": "72.7,18.9,73.1,19.4"})
+        self.assertEqual(r.status_code, 200)
+        data = json.loads(r.content)
+        self.assertEqual({f["properties"]["name"] for f in data["features"]}, {"Mumbai Suburban", "Andheri"})
+        self.assertEqual(data["features"][0]["geometry"]["type"], "Polygon")
+        self.assertIn("max-age", r["Cache-Control"])
+        # Talukas are skipped when the view is too big (whole country); states always come.
+        r = self.client.get(self.url("/geo/areas/"), {"level": "state,subdistrict", "bbox": "60,5,100,38"})
+        self.assertEqual([f["properties"]["name"] for f in json.loads(r.content)["features"]], ["Maharashtra"])
+        # A view elsewhere: nothing.
+        r = self.client.get(self.url("/geo/areas/"), {"level": "district", "bbox": "88,22,89,23"})
+        self.assertEqual(json.loads(r.content)["features"], [])
+        self.assertEqual(self.client.get(self.url("/geo/areas/"), {"level": "planet"}).status_code, 400)
+
+    def test_detail_parents_children_and_opportunities(self):
+        d = self.client.get(self.url(f"/geo/areas/{self.district.id}/")).json()
+        self.assertEqual((d["name"], d["level_label"], d["state"]["name"]), ("Mumbai Suburban", "District", "Maharashtra"))
+        self.assertEqual([c["name"] for c in d["children"]], ["Andheri"])
+        self.assertEqual((d["companies"], d["internships"], d["jobs"]), (1, 1, 1))
+        self.assertEqual(d["coverage"], {"subdistrict": True, "municipality": False, "ward": False})
+        self.assertEqual((d["source"], d["license"], d["dataset_version"]), ("OpenStreetMap contributors", "ODbL 1.0", "2026-12-01"))
+        s = self.client.get(self.url(f"/geo/areas/{self.state.id}/")).json()
+        self.assertEqual(s["companies"], 2)  # Pune's city centre is in the state too
+        self.assertEqual(self.client.get(self.url("/geo/areas/999999/")).status_code, 404)
+
+    def test_map_and_search_filter_by_area(self):
+        r = self.client.get(self.url("/companies/map/"), {"area": self.district.id}).json()
+        self.assertEqual([c["name"] for c in r["results"]], ["Andheri Analytics"])
+        r = self.client.get(self.url("/companies/map/"), {"area": self.state.id}).json()
+        self.assertEqual(r["count"], 2)
+        r = self.client.get(self.url("/internships/"), {"area": self.district.id, "kind": "internship"}).json()
+        self.assertEqual([x["title"] for x in r["results"]], ["Mapping Intern"])
+
+    def test_coverage(self):
+        c = self.client.get(self.url("/geo/areas/coverage/")).json()
+        self.assertEqual(c["counts"], {"state": 1, "district": 1, "subdistrict": 1, "municipality": 0, "ward": 0})
+        self.assertEqual(c["detail_states"], ["Maharashtra"])

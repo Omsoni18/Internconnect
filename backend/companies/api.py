@@ -373,6 +373,10 @@ def map_companies(request):
     city = request.query_params.get("city")
     if city and city.isdigit():
         qs = qs.filter(city_id=int(city))
+    area = request.query_params.get("area")
+    if area and area.isdigit():
+        from core.areas import companies_in_area
+        qs = qs.filter(pk__in=companies_in_area(int(area)).values("pk"))
     if request.query_params.get("hiring") in ("1", "true"):
         qs = qs.filter(open_count__gt=0)
     kind = request.query_params.get("kind")

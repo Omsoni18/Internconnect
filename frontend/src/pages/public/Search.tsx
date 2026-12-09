@@ -11,7 +11,7 @@ import { useMeta } from "../../lib/meta";
 import type { InternshipCard as Card, Paginated } from "../../lib/types";
 
 const FILTER_KEYS = ["category", "skills", "company", "work_mode", "state", "district", "city", "near", "near_point", "distance", "paid",
-  "stipend_min", "salary_min", "duration", "internship_type", "qualification", "experience", "deadline_within"];
+  "stipend_min", "salary_min", "duration", "internship_type", "qualification", "experience", "deadline_within", "area"];
 
 export default function Search({ kind = "internship" }: { kind?: "internship" | "job" }) {
   const isJob = kind === "job";
@@ -36,6 +36,8 @@ export default function Search({ kind = "internship" }: { kind?: "internship" | 
     finally { setLocating(false); }
   };
   const cat = meta?.categories.find((c) => c.slug === query.category);
+  // From the map: only listings inside a state, district, taluka or city border.
+  const { data: areaInfo } = useApi<{ name: string; level_label: string }>(query.area ? `/geo/areas/${query.area}/` : null);
   useDocumentTitle(cat ? `${cat.name} ${noun}s` : isJob ? "Search jobs" : "Search internships");
 
   useEffect(() => {
@@ -139,6 +141,11 @@ export default function Search({ kind = "internship" }: { kind?: "internship" | 
               <div aria-live="polite">
                 <strong>{(data?.count ?? 0).toLocaleString("en-IN")}</strong> {noun}{data?.count === 1 ? "" : "s"} found
                 {data?.near && <span className="text-muted"> · distances from {data.near.name}</span>}
+                {query.area && (
+                  <span className="text-muted"> · inside {areaInfo ? `${areaInfo.name} (${areaInfo.level_label.toLowerCase()})` : "the chosen area"}{" "}
+                    <button type="button" className="btn btn-link btn-sm p-0 align-baseline" onClick={() => update({ area: "" })}>show everywhere</button>
+                  </span>
+                )}
               </div>
               <div className="d-flex align-items-center gap-2">
                 <label htmlFor="sort" className="small text-muted text-nowrap">Sort by</label>

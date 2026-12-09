@@ -380,7 +380,8 @@ def _area(data):
 # What level an OpenStreetMap area is, from Nominatim's addresstype (or, failing that, place_rank):
 # a city's own border must not be swapped for its district's, nor a district's for its state's.
 _ADDRESS_LEVEL = {"state": "state", "union_territory": "state",
-                  "state_district": "district", "county": "district", "district": "district",
+                  "state_district": "district", "district": "district",
+                  "county": "subdistrict",  # Nominatim's name for India's admin_level 6 (taluka / tehsil)
                   "city": "city", "town": "city", "municipality": "city",
                   "village": "village", "hamlet": "village", "suburb": "village", "neighbourhood": "village",
                   "quarter": "village", "borough": "village", "city_district": "village", "locality": "village",

@@ -1,7 +1,7 @@
 import PlaceField from "../../components/PlaceField";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { AMENITY_STYLE, ExploreMap, savedMapView, type Amenity, type ContextAction, type SearchArea } from "../../components/MapView";
+import { AMENITY_STYLE, ExploreMap, adminLevelsAt, savedMapView, type Amenity, type ContextAction, type SearchArea } from "../../components/MapView";
 import { fmtCoords } from "../../lib/measure";
 import { describeSmartQuery, looksLikeSmartQuery, parseSmartQuery, smartQueryParams, type SmartQuery } from "../../lib/smartSearch";
 import { addRecent, clearRecent, loadRecent, type RecentSearch } from "../../lib/recent";
@@ -131,14 +131,22 @@ const UNAVAILABLE_LAYERS: [string, string, string][] = [
   ["bicycle", "Cycling routes", "No cycling map source is set up. Bike directions still work."],
 ];
 
-function LayersPanel({ layers, setLayers, onClose, border }: { layers: LayerState; setLayers: (l: LayerState) => void; onClose: () => void;
-  border: { name: string; on: boolean; set: (on: boolean) => void; source?: string; approx?: boolean } | null }) {
+function LayersPanel({ layers, setLayers, onClose, border, admin }: { layers: LayerState; setLayers: (l: LayerState) => void; onClose: () => void;
+  border: { name: string; on: boolean; set: (on: boolean) => void; source?: string; approx?: boolean } | null;
+  admin: { on: boolean; set: (on: boolean) => void } }) {
   const set = (patch: Partial<LayerState>) => setLayers({ ...layers, ...patch });
   return (
     <div className="map-layers-panel" role="dialog" aria-label="Map layers">
       <div className="d-flex align-items-center mb-2">
         <b className="flex-grow-1">Map layers</b>
         <button type="button" className="btn btn-ghost btn-icon btn-sm" onClick={onClose} aria-label="Close layers"><i className="bi bi-x-lg" /></button>
+      </div>
+      <div className="map-layer-item">
+        <div className="form-check form-switch mb-0">
+          <input className="form-check-input" type="checkbox" role="switch" id="lyr-admin" checked={admin.on} onChange={(e) => admin.set(e.target.checked)} />
+          <label className="form-check-label fw-semibold" htmlFor="lyr-admin">States, districts &amp; talukas</label>
+        </div>
+        <div className="small text-muted">Borders and names; tap an area to see its companies and openings. More detail as you zoom in: states, then districts, talukas, city limits and wards where they're mapped. Talukas and city limits: Gujarat first. From OpenStreetMap.</div>
       </div>
       {border && (
         <div className="map-layer-item">
@@ -190,6 +198,65 @@ function LayersPanel({ layers, setLayers, onClose, border }: { layers: LayerStat
       {UNAVAILABLE_LAYERS.map(([icon, name, why]) => (
         <div key={name} className="map-layer-item is-off"><i className={`bi bi-${icon} me-1`} /><b>{name}</b><div className="small text-muted">{why}</div></div>
       ))}
+    </div>
+  );
+}
+
+type AreaBrief = { id: number; name: string; level: string; level_label: string };
+type AreaDetail = AreaBrief & {
+  name_local: string; parent: AreaBrief | null; state: AreaBrief | null; district: AreaBrief | null; area_km2: number | null;
+  bbox: [number, number, number, number]; children: AreaBrief[]; coverage: Record<string, boolean>;
+  companies: number; internships: number; jobs: number; source: string; license: string; verification: string;
+  dataset_version: string; geometry: any;
+};
+const COVERAGE_LABEL: Record<string, string> = { subdistrict: "Taluka / tehsil", municipality: "City / municipal", ward: "Ward" };
+
+/** A clicked state, district, taluka, city limit or ward: facts from the database only. */
+function AreaPanel({ a, onClose, onPick, onShow, showing }: {
+  a: AreaDetail; onClose: () => void; onPick: (id: number) => void; onShow: () => void; showing: boolean;
+}) {
+  const within = [a.district && a.district.id !== a.id ? a.district : null, a.state && a.state.id !== a.id ? a.state : null].filter(Boolean) as AreaBrief[];
+  const kids = a.children.slice(0, 60);
+  const missing = Object.entries(a.coverage).filter(([, ok]) => !ok).map(([lvl]) => COVERAGE_LABEL[lvl] || lvl);
+  return (
+    <div className="map-detail area-panel">
+      <div className="d-flex align-items-start gap-2">
+        <div className="min-w-0 flex-grow-1">
+          <span className="badge area-badge mb-1">{a.level_label}</span>
+          <h2 className="h5 mb-1">{a.name}</h2>
+          {a.name_local && <div className="small text-muted">{a.name_local}</div>}
+          {within.length > 0 && (
+            <div className="small text-muted">in {within.map((w, i) => (
+              <span key={w.id}>{i > 0 && ", "}<button type="button" className="btn btn-link btn-sm p-0 align-baseline" onClick={() => onPick(w.id)}>{w.name}</button></span>))}
+            </div>
+          )}
+        </div>
+        <button type="button" className="btn btn-ghost btn-icon" onClick={onClose} aria-label="Remove the selected area"><i className="bi bi-x-lg" /></button>
+      </div>
+      <div className="area-stats my-2">
+        <div><b>{a.companies}</b><span>companies</span></div>
+        <div><b>{a.internships}</b><span>internships</span></div>
+        <div><b>{a.jobs}</b><span>jobs</span></div>
+        {a.area_km2 != null && <div><b>{a.area_km2 >= 100 ? Math.round(a.area_km2).toLocaleString("en-IN") : a.area_km2.toFixed(1)}</b><span>km²</span></div>}
+      </div>
+      <div className="d-flex flex-wrap gap-2 mb-2">
+        <button type="button" className={`btn btn-sm ${showing ? "btn-primary" : "btn-accent"}`} onClick={onShow} aria-pressed={showing}>
+          <i className="bi bi-funnel me-1" />{showing ? "Showing companies here" : "Show companies here"}</button>
+        <Link className="btn btn-sm btn-outline-primary" to={`/internships?area=${a.id}`}>Internships here</Link>
+        <Link className="btn btn-sm btn-outline-primary" to={`/jobs?area=${a.id}`}>Jobs here</Link>
+      </div>
+      {kids.length > 0 && (
+        <>
+          <div className="small fw-semibold mb-1">{kids.length === a.children.length ? a.children.length : `${kids.length} of ${a.children.length}`} areas inside</div>
+          <div className="area-children mb-2">
+            {kids.map((k) => <button key={k.id} type="button" className="btn btn-sm btn-ghost" onClick={() => onPick(k.id)} title={k.level_label}>{k.name}</button>)}
+          </div>
+        </>
+      )}
+      {missing.length > 0 && (
+        <div className="small text-muted mb-1"><i className="bi bi-info-circle me-1" />Not available yet for this area: {missing.join(", ").toLowerCase()} borders.</div>
+      )}
+      <div className="small text-muted">Border: {a.source} ({a.license}){a.verification === "community" ? ", community-mapped" : ", from municipal ward maps"} · data {a.dataset_version}</div>
     </div>
   );
 }
@@ -647,7 +714,7 @@ export default function MapPage() {
   const { meta } = useMeta();
   const toast = useToast();
   const [query, update] = useQueryState();
-  const params = { q: query.q || "", category: query.category || "", hiring: query.hiring || "", kind: query.kind || "" };
+  const params = { q: query.q || "", category: query.category || "", hiring: query.hiring || "", kind: query.kind || "", area: query.area || "" };
   const radius = RADII.includes(Number(query.radius)) ? Number(query.radius) : 0;
   // Where distances are measured from: you (GPS), a searched place, or a chosen city. Sent to the
   // API rounded to ~100 m so PostGIS can filter by radius and sort nearest-first.
@@ -686,6 +753,52 @@ export default function MapPage() {
   const [searched, setSearched] = useState<MapPlace | null>(null);
   const [area, setArea] = useState<SearchArea | null>(null);
   const [showBorder, setShowBorder] = useState(true);
+  // Administrative borders: fetched by zoom level and view, kept while the page is open.
+  const [adminOn, setAdminOn] = useState(true);
+  const adminCache = useRef(new Map<number, any>());
+  const adminDone = useRef(new Set<string>());
+  const [admin, setAdmin] = useState<any>(null);
+  const [areaSel, setAreaSel] = useState<AreaDetail | null>(null);
+  const [fitBox, setFitBox] = useState<{ box: [number, number, number, number]; n: number } | null>(null);
+  const addAdmin = (features: any[]) => {
+    let added = false;
+    for (const f of features) {
+      if (f?.properties?.id != null && !adminCache.current.has(f.properties.id)) { adminCache.current.set(f.properties.id, f); added = true; }
+    }
+    if (added) setAdmin({ type: "FeatureCollection", features: [...adminCache.current.values()] });
+  };
+  const loadAdmin = async (bbox: [number, number, number, number], z: number) => {
+    // States once for all of India; finer levels per ~1° tile of the view (so panning reuses them).
+    const want: string[] = [];
+    const reqs: { levels: string[]; box: number[] }[] = [];
+    if (!adminDone.current.has("state")) { adminDone.current.add("state"); reqs.push({ levels: ["state"], box: [60, 5, 100, 38] }); }
+    const fine = adminLevelsAt(z).filter((l) => l !== "state");
+    if (fine.length) {
+      const step = z < 7 ? 4 : z < 9 ? 1 : 0.25;
+      const [w, s, e, n] = [Math.floor(bbox[0] / step) * step, Math.floor(bbox[1] / step) * step, Math.ceil(bbox[2] / step) * step, Math.ceil(bbox[3] / step) * step];
+      const levels = fine.filter((l) => { const k = `${l}:${step}:${w},${s},${e},${n}`; if (adminDone.current.has(k)) return false; want.push(k); return true; });
+      if (levels.length) reqs.push({ levels, box: [w, s, e, n] });
+    }
+    for (const r of reqs) {
+      try {
+        const fc = await api<{ features: any[] }>("/geo/areas/", { params: { level: r.levels.join(","), bbox: r.box.map((x) => x.toFixed(3)).join(",") } });
+        addAdmin(fc.features);
+      } catch { want.forEach((k) => adminDone.current.delete(k)); if (r.levels[0] === "state") adminDone.current.delete("state"); }
+    }
+    if (adminCache.current.size > 6000) {  // keep memory bounded on long sessions
+      for (const [id, f] of adminCache.current) { if (f.properties.level !== "state" && adminCache.current.size > 4000) adminCache.current.delete(id); }
+      adminDone.current = new Set(["state"]);
+    }
+  };
+  const pickArea = async (id: number, fit = false) => {
+    try {
+      const d = await api<AreaDetail>(`/geo/areas/${id}/`);
+      addAdmin([{ type: "Feature", id: d.id, properties: { id: d.id, level: d.level, name: d.name }, geometry: d.geometry }]);
+      setAreaSel(d);
+      select(null);
+      if (fit) setFitBox({ box: d.bbox, n: Date.now() });
+    } catch { toast("Couldn't load that area. Try again.", "danger"); }
+  };
   // Back to no starting point: no distance sorting, radius or area outline.
   const clearOrigin = () => { setOrigin(null); setOtherPlace(""); setArea(null); update({ radius: "" }, false); };
   const [streetView, setStreetView] = useState(false);
@@ -778,7 +891,7 @@ export default function MapPage() {
     viewport.current = bbox;
     setZoom(z);
     window.clearTimeout(vpTimer.current);
-    vpTimer.current = window.setTimeout(() => { loadPlaces(bbox, z); loadAmenities(bbox, z, kindsRef.current); }, 300);
+    vpTimer.current = window.setTimeout(() => { loadPlaces(bbox, z); loadAmenities(bbox, z, kindsRef.current); loadAdmin(bbox, z); }, 300);
   }, [loadPlaces]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { loadAmenities(viewport.current, zoom, nearbyKinds); }, [geo.near, geo.radius_km]); // eslint-disable-line react-hooks/exhaustive-deps
   const toggleKind = (k: string) => {
@@ -942,9 +1055,14 @@ export default function MapPage() {
     );
   } else if (selPlace) {
     panel = <PlacePanel key={selPlace.id} base={selPlace} origin={origin} onClose={() => select(null)} onRoute={() => setRouting(true)} />;
+  } else if (areaSel) {
+    panel = <AreaPanel a={areaSel} onClose={() => setAreaSel(null)} onPick={(id) => pickArea(id, true)}
+      showing={params.area === String(areaSel.id)}
+      onShow={() => { const on = params.area === String(areaSel.id); update({ area: on ? "" : String(areaSel.id) }); if (!on) { setAreaSel(null); setFitBox({ box: areaSel.bbox, n: Date.now() }); } }} />;
   }
 
   const listPlaces = allPlaces.filter((p) => p.kind !== "search").slice(0, 60);
+  const areaName = params.area ? (adminCache.current.get(Number(params.area))?.properties?.name as string | undefined) || "the chosen area" : "";
 
   return (
     <div className={`map-shell ${panel ? "has-selection" : ""} ${sheetOpen ? "sheet-open" : ""}`}>
@@ -1055,10 +1173,15 @@ export default function MapPage() {
           <div className="map-list">
             <button type="button" className="map-list-head" onClick={() => setSheetOpen(!sheetOpen)} aria-expanded={sheetOpen}>
               <span className="sheet-grip" aria-hidden="true" />
-              <span>{loading && !data ? "Loading companies…" : `${companies.length} verified on InternConnect${radius && origin ? ` within ${radius} km ${fromText(origin)}` : origin ? ` · nearest ${fromText(origin)} first` : ""}${listPlaces.length ? ` · ${listPlaces.length} other offices` : ""}`}</span>
+              <span>{loading && !data ? "Loading companies…" : `${companies.length} verified on InternConnect${params.area && areaName ? ` in ${areaName}` : ""}${radius && origin ? ` within ${radius} km ${fromText(origin)}` : origin ? ` · nearest ${fromText(origin)} first` : ""}${listPlaces.length ? ` · ${listPlaces.length} other offices` : ""}`}</span>
             </button>
             {error ? <ErrorState error={error} retry={reload} /> : (
               <div className="map-list-body">
+                {params.area && (
+                  <div className="small text-muted px-3 py-2 border-bottom">
+                    Only companies inside {areaName}. <button type="button" className="btn btn-link btn-sm p-0 align-baseline" onClick={() => update({ area: "" })}>Show all</button>
+                  </div>
+                )}
                 {companies.map((c) => <CompanyRow key={c.id} c={c} origin={origin} onClick={() => select({ kind: "company", id: c.id })} />)}
                 {data && !companies.length && <div className="p-3 small text-muted">No verified companies match these filters yet.{radius ? " Try a larger distance." : ""}</div>}
                 {data?.truncated && <div className="p-3 small text-muted"><i className="bi bi-zoom-in me-1" />Showing the first {companies.length}. Pick a city or distance to narrow down.</div>}
@@ -1085,15 +1208,17 @@ export default function MapPage() {
           amenities={amenities} onAmenity={openAmenity} heatmap={layers.heatmap} heatOpacity={layers.heatOpacity}
           terrain={layers.terrain} terrainShade={layers.terrainShade} measuring={measuring} onMeasuringChange={setMeasuring}
           onContext={onContext} initialView={initialView} rememberView startAt={startAt}
+          admin={admin} adminOn={adminOn} selectedArea={areaSel?.id ?? (params.area ? Number(params.area) : null)} onAreaClick={(id) => pickArea(id)} fitBox={fitBox}
           onSelect={(s) => select(s)} onViewport={onViewport}
-          fitKey={`${params.q}|${params.category}|${params.hiring}|${params.kind}|${!!data}|${origin ? `${origin.at.lat},${origin.at.lng}` : ""}|${radius}|${resetN}`}
+          fitKey={`${params.q}|${params.category}|${params.hiring}|${params.kind}|${params.area}|${!!data}|${origin ? `${origin.at.lat},${origin.at.lng}` : ""}|${radius}|${resetN}`}
         />
         <MapControls styleKey={styleKey} setStyleKey={setStyleKey} tilt={tilt} setTilt={setTilt} onReset={() => { setTilt(false); setResetN((n) => n + 1); }}
           layersOpen={layersOpen} setLayersOpen={setLayersOpen} layersOn={layers.heatmap || layers.terrain}
           measuring={measuring} setMeasuring={(on) => { setMeasuring(on); if (on) { setStreetView(false); toast("Tap points on the map to measure. Tap Area to measure a shape."); } }}
           streetView={streetView} setStreetView={(on) => { setStreetView(on); if (on) { setMeasuring(false); toast("Tap a street on the map to see street view there."); } }} />
         {layersOpen && <LayersPanel layers={layers} setLayers={setLayers} onClose={() => setLayersOpen(false)}
-          border={area && (area.outline || area.approxKm) ? { name: area.label, on: showBorder, set: setShowBorder, source: area.source, approx: !area.outline } : null} />}
+          border={area && (area.outline || area.approxKm) ? { name: area.label, on: showBorder, set: setShowBorder, source: area.source, approx: !area.outline } : null}
+          admin={{ on: adminOn, set: setAdminOn }} />}
         {!panel && (
           <button type="button" className="map-view-toggle" onClick={() => setSheetOpen(!sheetOpen)} aria-pressed={sheetOpen}>
             <i className={`bi bi-${sheetOpen ? "map" : "list-ul"} me-1`} />{sheetOpen ? "Map view" : "List view"}

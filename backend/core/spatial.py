@@ -89,3 +89,13 @@ def parse_radius(raw, default=None):
 def nearest(*distances):
     """Smallest of several distance expressions; PostgreSQL LEAST() ignores NULLs."""
     return Least(*distances, output_field=FloatField()) if len(distances) > 1 else distances[0]
+
+
+class InArea(Func):
+    """True when a geography point lies inside the border of AdminArea ``area_id`` (PostGIS)."""
+
+    template = "ST_Intersects((SELECT geom FROM core_adminarea WHERE id = %(area)s), (%(expressions)s)::geometry)"
+    output_field = BooleanField()
+
+    def __init__(self, geog, area_id):
+        super().__init__(geog, area=int(area_id))

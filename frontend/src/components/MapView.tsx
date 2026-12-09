@@ -59,6 +59,30 @@ export function savedMapView(): { lat: number; lng: number; zoom: number } | nul
 }
 
 export type ContextAction = "what" | "directions" | "nearby" | "copy" | "share";
+
+/** Administrative borders (states → wards) drawn under everything else; see core/areas.py. */
+export type AdminLevel = "state" | "district" | "subdistrict" | "municipality" | "ward";
+export const ADMIN_LEVELS: AdminLevel[] = ["state", "district", "subdistrict", "municipality", "ward"];
+/** Which border levels are shown at a zoom (fewer lines when zoomed out). */
+export function adminLevelsAt(z: number): AdminLevel[] {
+  return ADMIN_LEVELS.filter((l) => z >= ({ state: 0, district: 5.5, subdistrict: 8, municipality: 9.5, ward: 12.5 } as const)[l]);
+}
+const ADMIN_FONT = ["Noto Sans Regular"];
+const ADMIN_LINE: Record<AdminLevel, { color: string; width: [number, number]; dash: number[]; min: number }> = {
+  state: { color: "#8b929c", width: [0.9, 1.8], dash: [4, 2], min: 0 },
+  district: { color: "#a2a8b1", width: [0.6, 1.4], dash: [3, 2], min: 5.5 },
+  subdistrict: { color: "#b3b8bf", width: [0.5, 1.2], dash: [1.5, 1.5], min: 8 },
+  municipality: { color: "#8e96a3", width: [0.8, 1.6], dash: [1, 0], min: 9.5 },
+  ward: { color: "#c1c6cc", width: [0.4, 1], dash: [2, 2], min: 12.5 },
+};
+// Name labels inside each area, each level within its own zoom band so they don't pile up.
+const ADMIN_LABEL: Record<AdminLevel, { min: number; max: number; size: [number, number]; upper: boolean }> = {
+  state: { min: 3.5, max: 7.5, size: [10, 14], upper: true },
+  district: { min: 7, max: 9.8, size: [10, 12.5], upper: false },
+  subdistrict: { min: 9.5, max: 11.8, size: [10, 12], upper: false },
+  municipality: { min: 10.5, max: 13.5, size: [11, 13], upper: false },
+  ward: { min: 13.5, max: 17, size: [10, 11], upper: false },
+};
 const CONTEXT_ITEMS: [string, string, string][] = [
   ["what", "geo-alt", "What's here?"],
   ["directions", "signpost-2", "Directions to here"],
@@ -167,7 +191,8 @@ export const AMENITY_STYLE: Record<string, { color: string; icon: string; label:
 export type SearchArea = { at: LatLng; label: string; outline: any | null; bbox: [number, number, number, number] | null; pin: boolean; approxKm?: number | null; source?: string };
 
 export function ExploreMap({ companies, places, selection, onSelect, me, fitKey, route, styleKey, tilt, onViewport, circle, focus, area, streetView = false, onStreetViewDone, follow = null, amenities = [], onAmenity, heatmap = false,
-  heatOpacity = 0.75, terrain = false, terrainShade = 0.5, measuring = false, onMeasuringChange, onContext, initialView = null, rememberView = false, startAt = null }: {
+  heatOpacity = 0.75, terrain = false, terrainShade = 0.5, measuring = false, onMeasuringChange, onContext, initialView = null, rememberView = false, startAt = null,
+  admin = null, adminOn = true, selectedArea = null, onAreaClick, fitBox = null }: {
   companies: MapCompany[];
   places: MapPlace[];
   selection: Selection;
@@ -210,6 +235,14 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
   rememberView?: boolean;
   /** fly here once it's known (the user's location when the map opens) */
   startAt?: LatLng | null;
+  /** administrative borders loaded so far (GeoJSON features with id, level, name) */
+  admin?: any | null;
+  /** show borders and let a click pick an area */
+  adminOn?: boolean;
+  selectedArea?: number | null;
+  onAreaClick?: (id: number) => void;
+  /** zoom to this box (an area picked from a list); n changes to repeat */
+  fitBox?: { box: [number, number, number, number]; n: number } | null;
 }) {
   const [status, setStatus] = useState<"loading" | "slow" | "ready" | "failed">("loading");
   const el = useRef<HTMLDivElement>(null);
@@ -224,6 +257,9 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
   const selKey = selection ? `${selection.kind}:${selection.id}` : "";
   const live = useRef({ onSelect, onViewport, selKey, streetView, onStreetViewDone, onAmenity, amenities, heat: heatmap, terrain, terrainShade, measuring, onContext, onMeasuringChange, following: false });
   live.current = { ...live.current, onSelect, onViewport, selKey, streetView, onStreetViewDone, onAmenity, amenities, terrain, terrainShade, measuring, onContext, onMeasuringChange };
+  const adminLive = useRef({ on: adminOn, onAreaClick, hover: null as number | null, selected: selectedArea });
+  adminLive.current = { ...adminLive.current, on: adminOn, onAreaClick };
+  const adminData = useRef<any>({ type: "FeatureCollection", features: [] });
   const byId = useRef(new Map<string, MapCompany | MapPlace>());
   byId.current = new Map<string, MapCompany | MapPlace>([...companies.map((c) => [`company:${c.id}`, c] as const), ...places.map((p) => [`place:${p.id}`, p] as const)]);
   const hover = useRef<maplibregl.Popup | null>(null);
@@ -245,6 +281,32 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
       });
       // Invisible layer so the clustered source loads; the visible pins are HTML markers.
       m.addLayer({ id: "points-hit", type: "circle", source: "points", paint: { "circle-radius": 1, "circle-opacity": 0 } });
+    }
+    if (!m.getSource("admin")) {
+      m.addSource("admin", { type: "geojson", data: adminData.current, promoteId: "id" });
+      // Invisible fill to catch the pointer; tinted on hover, orange when selected.
+      m.addLayer({ id: "admin-fill", type: "fill", source: "admin",
+        paint: { "fill-color": ["case", ["boolean", ["feature-state", "selected"], false], "#f08a24", "#5f6b7a"],
+          "fill-opacity": ["case", ["boolean", ["feature-state", "selected"], false], 0.1,
+            ["boolean", ["feature-state", "hover"], false], 0.07, 0] } });
+      for (const lvl of ADMIN_LEVELS) {
+        const st = ADMIN_LINE[lvl];
+        m.addLayer({ id: `admin-line-${lvl}`, type: "line", source: "admin", minzoom: st.min, filter: ["==", ["get", "level"], lvl],
+          layout: { "line-join": "round", "line-cap": st.dash[1] ? "butt" : "round" },
+          paint: { "line-color": st.color, "line-width": ["interpolate", ["linear"], ["zoom"], st.min, st.width[0], st.min + 6, st.width[1]],
+            ...(st.dash[1] ? { "line-dasharray": st.dash } : {}) } });
+      }
+      m.addLayer({ id: "admin-line-selected", type: "line", source: "admin", filter: ["==", ["get", "id"], -1],
+        layout: { "line-join": "round" }, paint: { "line-color": "#f08a24", "line-width": ["interpolate", ["linear"], ["zoom"], 4, 2, 12, 3.5] } });
+      for (const lvl of ADMIN_LEVELS) {
+        const lb = ADMIN_LABEL[lvl];
+        m.addLayer({ id: `admin-label-${lvl}`, type: "symbol", source: "admin", minzoom: lb.min, maxzoom: lb.max,
+          filter: ["==", ["get", "level"], lvl],
+          layout: { "text-field": lb.upper ? ["upcase", ["get", "name"]] : ["get", "name"], "text-font": ADMIN_FONT,
+            "text-size": ["interpolate", ["linear"], ["zoom"], lb.min, lb.size[0], lb.max, lb.size[1]],
+            "text-letter-spacing": lb.upper ? 0.12 : 0.02, "text-max-width": 8, "text-padding": 6 },
+          paint: { "text-color": lvl === "state" ? "#6b7280" : "#7c8490", "text-halo-color": "rgba(255,255,255,0.9)", "text-halo-width": 1.4 } });
+      }
     }
     if (!m.getSource("area")) {
       // Outline of the searched city / town / village, under everything else we draw.
@@ -370,6 +432,27 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
     });
     m.on("mouseenter", "amenities", () => { m.getCanvas().style.cursor = "pointer"; });
     m.on("mouseleave", "amenities", () => { m.getCanvas().style.cursor = ""; });
+    // Borders: hover tints the smallest area under the pointer; a click selects it.
+    const pickArea = (pt: maplibregl.PointLike) => {
+      if (!adminLive.current.on || !m.getLayer("admin-fill")) return null;
+      const shown = adminLevelsAt(m.getZoom());
+      const hits = m.queryRenderedFeatures(pt, { layers: ["admin-fill"] }).filter((f) => shown.includes(f.properties?.level));
+      hits.sort((a, b) => ADMIN_LEVELS.indexOf(b.properties!.level) - ADMIN_LEVELS.indexOf(a.properties!.level));
+      return hits[0] || null;
+    };
+    const setHover = (id: number | null) => {
+      const prev = adminLive.current.hover;
+      if (prev === id) return;
+      if (prev != null && m.getSource("admin")) m.setFeatureState({ source: "admin", id: prev }, { hover: false });
+      if (id != null) m.setFeatureState({ source: "admin", id }, { hover: true });
+      adminLive.current.hover = id;
+    };
+    m.on("mousemove", (e) => {
+      if (!canHover() || live.current.measuring || live.current.streetView || live.current.following) { setHover(null); return; }
+      if (m.queryRenderedFeatures(e.point, { layers: ["amenities"] }).length) { setHover(null); return; }
+      setHover((pickArea(e.point)?.id as number) ?? null);
+    });
+    m.getCanvas().addEventListener("mouseleave", () => setHover(null));
     m.on("moveend", () => { const c = m.getCenter(); setCenter({ lat: c.lat, lng: c.lng }); });
     const showStreetView = (ll: maplibregl.LngLat) => {
       const u = streetViewUrls({ lat: ll.lat, lng: ll.lng });
@@ -388,7 +471,12 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
         setMeasurePts((pts) => [...pts, { lat: e.lngLat.lat, lng: e.lngLat.lng }]);
         return;
       }
-      if (!live.current.streetView) return;
+      if (!live.current.streetView) {
+        if (live.current.following || m.queryRenderedFeatures(e.point, { layers: ["amenities"] }).length) return;
+        const hit = pickArea(e.point);
+        if (hit && hit.id != null) adminLive.current.onAreaClick?.(Number(hit.id));
+        return;
+      }
       showStreetView(e.lngLat);
       live.current.onStreetViewDone?.();
     });
@@ -613,6 +701,33 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
     const m = map.current;
     if (m) applyTerrain(m, terrain, terrainShade);
   }, [terrain, terrainShade]);
+
+  useEffect(() => {
+    adminData.current = adminOn && admin ? admin : { type: "FeatureCollection", features: [] };
+    const src = map.current?.getSource("admin") as GeoJSONSource | undefined;
+    src?.setData(adminData.current);
+    // Feature state is lost when data is replaced: restore the selection.
+    const sel = adminLive.current.selected;
+    if (src && sel != null) map.current!.setFeatureState({ source: "admin", id: sel }, { selected: true });
+  }, [admin, adminOn]);
+
+  useEffect(() => {
+    if (!fitBox || !map.current) return;
+    const [w, s_, e, n] = fitBox.box;
+    skipFit.current = true;
+    map.current.fitBounds([[w, s_], [e, n]], { padding: isMobile() ? { top: 140, bottom: 120, left: 24, right: 24 } : 50, maxZoom: 14, duration: 800 });
+  }, [fitBox?.n]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    const m = map.current;
+    const prev = adminLive.current.selected;
+    if (m?.getSource("admin")) {
+      if (prev != null) m.setFeatureState({ source: "admin", id: prev }, { selected: false });
+      if (selectedArea != null) m.setFeatureState({ source: "admin", id: selectedArea }, { selected: true });
+      if (m.getLayer("admin-line-selected")) m.setFilter("admin-line-selected", ["==", ["get", "id"], selectedArea ?? -1]);
+    }
+    adminLive.current.selected = selectedArea;
+  }, [selectedArea]);
 
   useEffect(() => {
     const m = map.current;
