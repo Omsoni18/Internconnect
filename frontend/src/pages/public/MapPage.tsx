@@ -146,7 +146,7 @@ function LayersPanel({ layers, setLayers, onClose, border, admin }: { layers: La
           <input className="form-check-input" type="checkbox" role="switch" id="lyr-admin" checked={admin.on} onChange={(e) => admin.set(e.target.checked)} />
           <label className="form-check-label fw-semibold" htmlFor="lyr-admin">States, districts &amp; talukas</label>
         </div>
-        <div className="small text-muted">Borders and names; tap an area to see its companies and openings. More detail as you zoom in: states, then districts, talukas, city limits and wards where they're mapped. Talukas and city limits: Gujarat first. From OpenStreetMap.</div>
+        <div className="small text-muted">Borders and names; tap an area to see its companies and openings. More detail as you zoom in: states, then districts, talukas, city limits and wards where they're mapped. City limits and wards: Gujarat first. From OpenStreetMap.</div>
       </div>
       {border && (
         <div className="map-layer-item">

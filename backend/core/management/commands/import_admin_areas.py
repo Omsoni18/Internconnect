@@ -56,7 +56,7 @@ class Command(BaseCommand):
             w, s, e, n = r["bbox"]
             values = {"level": r["level"], "name": r["name"][:150], "name_local": (r.get("name_local") or "")[:150],
                       "lgd_code": (r.get("lgd") or "")[:20], "wikidata": (r.get("wikidata") or "")[:20],
-                      "west": w, "south": s, "east": e, "north": n, "geojson": json.dumps(r["geometry"], separators=(",", ":")),
+                      "west": w, "south": s, "east": e, "north": n, "geojson": r.get("geometry_json") or json.dumps(r["geometry"], separators=(",", ":")),
                       "source": r.get("source", "OpenStreetMap contributors")[:160], "license": r.get("license", "ODbL 1.0")[:40],
                       "verification": r.get("verification", "community")[:20], "dataset_version": r.get("version", version)[:20]}
             seen[r["key"]] = r

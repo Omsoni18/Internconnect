@@ -64,9 +64,9 @@ jobs:
           python manage.py migrate --noinput   # loads the reference city list
           python manage.py import_osm_places --all-cities --dump-dir data/osm --from-geojsonseq /tmp/employers.geojsonseq
           python manage.py import_amenities --from-geojsonseq /tmp/amenities.geojsonseq --dump data/osm/amenities.json.gz
-          # Stage 1: talukas, city limits and wards for Gujarat; states and districts for all of India.
+          # States, districts and talukas for all of India; city limits and wards for CITY_STATES (Gujarat first).
           pip install shapely
-          python ../scripts/build_admin_areas.py /tmp/boundaries.geojsonseq --detail-states "${DETAIL_STATES:-Gujarat}"
+          python ../scripts/build_admin_areas.py /tmp/boundaries.geojsonseq --subdistrict-states all --city-states "${CITY_STATES:-Gujarat}"
       # main is protected (tests must pass), so the data goes in through a pull request. GitHub holds
       # tests on a bot's pull request until a maintainer taps "Approve workflows to run"; after the
       # checks pass, the PR merges itself if "Allow auto-merge" is on in the repo settings,
