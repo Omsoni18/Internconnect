@@ -316,12 +316,16 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
       attribution: "Borders: © Survey of India · © OpenStreetMap contributors" });
     // Invisible fill to catch the pointer; tinted on hover, red when it's the searched / picked village.
     m.addLayer({ id: "village-fill", type: "fill", source: "villages", "source-layer": "villages", minzoom: VILLAGE_MIN,
-      paint: { "fill-color": ["case", ["boolean", ["feature-state", "selected"], false], "#e5383b", "#5f6b7a"],
-        "fill-opacity": ["case", ["boolean", ["feature-state", "selected"], false], 0.07, ["boolean", ["feature-state", "hover"], false], 0.06, 0] } }, before);
+      paint: { "fill-color": ["case", ["boolean", ["feature-state", "selected"], false], "#e5383b", "#1a73e8"],
+        "fill-opacity": ["case", ["boolean", ["feature-state", "selected"], false], 0.07, ["boolean", ["feature-state", "hover"], false], 0.12, 0] } }, before);
     m.addLayer({ id: "village-line", type: "line", source: "villages", "source-layer": "villages", minzoom: VILLAGE_MIN,
       layout: { "line-join": "round" },
       paint: { "line-color": "#9a8b78", "line-opacity": ["interpolate", ["linear"], ["zoom"], VILLAGE_MIN, 0.45, 14, 0.8],
         "line-width": ["interpolate", ["linear"], ["zoom"], VILLAGE_MIN, 0.5, 16, 1.4] } }, before);
+    m.addLayer({ id: "village-line-hover", type: "line", source: "villages", "source-layer": "villages", minzoom: VILLAGE_MIN,
+      layout: { "line-join": "round" },
+      paint: { "line-color": "#1a73e8", "line-width": ["interpolate", ["linear"], ["zoom"], VILLAGE_MIN, 1.6, 16, 2.6],
+        "line-opacity": ["case", ["boolean", ["feature-state", "hover"], false], 0.95, 0] } }, before);
     m.addLayer({ id: "village-line-selected", type: "line", source: "villages", "source-layer": "villages", minzoom: VILLAGE_MIN,
       filter: ["==", ["id"], -1], layout: { "line-join": "round", "line-cap": "round" },
       paint: { "line-color": "#d93025", "line-width": ["interpolate", ["linear"], ["zoom"], VILLAGE_MIN, 2, 16, 3.2], "line-dasharray": [3, 2] } }, before);
@@ -333,7 +337,7 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
     if (sel != null) { setVillageState(m, sel, { selected: true }); m.setFilter("village-line-selected", ["==", ["id"], sel]); }
   };
   const removeVillageLayers = (m: MLMap) => {
-    for (const id of ["village-label", "village-line-selected", "village-line", "village-fill"]) if (m.getLayer(id)) m.removeLayer(id);
+    for (const id of ["village-label", "village-line-selected", "village-line-hover", "village-line", "village-fill"]) if (m.getLayer(id)) m.removeLayer(id);
     if (m.getSource("villages")) m.removeSource("villages");
     village.current.hover = null;
   };
@@ -360,9 +364,9 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
         attribution: "Borders: © Survey of India · © OpenStreetMap contributors" });
       // Invisible fill to catch the pointer; tinted on hover, red (like a searched place) when selected.
       m.addLayer({ id: "admin-fill", type: "fill", source: "admin",
-        paint: { "fill-color": ["case", ["boolean", ["feature-state", "selected"], false], "#e5383b", "#5f6b7a"],
+        paint: { "fill-color": ["case", ["boolean", ["feature-state", "selected"], false], "#e5383b", "#1a73e8"],
           "fill-opacity": ["case", ["boolean", ["feature-state", "selected"], false], 0.07,
-            ["boolean", ["feature-state", "hover"], false], 0.07, 0] } });
+            ["boolean", ["feature-state", "hover"], false], 0.12, 0] } });
       for (const lvl of ADMIN_LEVELS) {
         const st = ADMIN_LINE[lvl];
         m.addLayer({ id: `admin-line-${lvl}`, type: "line", source: "admin", minzoom: st.min, filter: ["==", ["get", "level"], lvl],
@@ -370,6 +374,10 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
           paint: { "line-color": st.color, "line-width": ["interpolate", ["linear"], ["zoom"], st.min, st.width[0], st.min + 6, st.width[1]],
             ...(st.dash[1] ? { "line-dasharray": st.dash } : {}) } });
       }
+      // Blue outline of the area under the pointer.
+      m.addLayer({ id: "admin-line-hover", type: "line", source: "admin", layout: { "line-join": "round" },
+        paint: { "line-color": "#1a73e8", "line-width": ["interpolate", ["linear"], ["zoom"], 4, 1.6, 12, 2.6],
+          "line-opacity": ["case", ["boolean", ["feature-state", "hover"], false], 0.95, 0] } });
       m.addLayer({ id: "admin-line-selected", type: "line", source: "admin", filter: ["==", ["get", "id"], -1],
         layout: { "line-join": "round", "line-cap": "round" },
         paint: { "line-color": "#d93025", "line-width": ["interpolate", ["linear"], ["zoom"], 4, 2, 12, 3.2], "line-dasharray": [3, 2] } });
@@ -555,14 +563,17 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
       village.current.hover = id;
     };
     m.on("mousemove", (e) => {
-      if (!canHover() || live.current.measuring || live.current.streetView || live.current.following) { setHover(null); setVillageHover(null); return; }
+      if (!canHover() || live.current.measuring || live.current.streetView || live.current.following) { setHover(null); setVillageHover(null); m.getCanvas().style.cursor = ""; return; }
       if (m.queryRenderedFeatures(e.point, { layers: ["amenities"] }).length) { setHover(null); setVillageHover(null); return; }
+      const label = pickPlaceLabel(e.point);
       const hit = pickArea(e.point);
       const v = pickVillage(e.point, hit);
       setVillageHover(v?.id != null ? Number(v.id) : null);
       setHover(v ? null : (hit?.id as number) ?? null);
+      // A plain arrow over the map; the pointing hand over a state, district, city, village or place name.
+      m.getCanvas().style.cursor = label || v || hit ? "pointer" : "";
     });
-    m.getCanvas().addEventListener("mouseleave", () => { setHover(null); setVillageHover(null); });
+    m.getCanvas().addEventListener("mouseleave", () => { setHover(null); setVillageHover(null); m.getCanvas().style.cursor = ""; });
     m.on("moveend", () => { const c = m.getCenter(); setCenter({ lat: c.lat, lng: c.lng }); });
     const showStreetView = (ll: maplibregl.LngLat) => {
       const u = streetViewUrls({ lat: ll.lat, lng: ll.lng });

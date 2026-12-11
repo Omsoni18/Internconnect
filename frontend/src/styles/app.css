@@ -572,6 +572,9 @@ img, video, iframe { max-width: 100%; }
 .map-search-pin i::before { -webkit-text-stroke: 1.5px #fff; }
 /* Street-view mode: crosshair cursor until the user taps a spot. */
 .street-view-mode .maplibregl-canvas { cursor: crosshair; }
+/* A normal arrow over the map (not the open hand); the hand while dragging. */
+.map-canvas .maplibregl-canvas-container.maplibregl-interactive { cursor: default; }
+.map-canvas .maplibregl-canvas-container.maplibregl-interactive:active { cursor: grabbing; }
 .sv-popup .maplibregl-popup-content { padding: 12px 14px; border-radius: 10px; }
 /* ---------- Route comparison cards ---------- */
 .route-cards { display: grid; gap: .5rem; margin: .75rem 0 .5rem; }
