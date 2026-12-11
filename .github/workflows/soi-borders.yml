@@ -39,7 +39,7 @@ jobs:
           base=https://surveyofindia.gov.in/documents
           # The village page lists one file per state; read it so newly published states are picked up.
           list=$(curl -sSL --retry 5 -A "Mozilla/5.0" https://surveyofindia.gov.in/pages/village-boundary-data-base-of-entire-india \
-                 | grep -oE '/documents/[^"]+\.(zip|rar)' | sed 's/&amp;/&/g' | sort -u | sed 's#^/documents/##')
+                 | grep -oE '/documents/[^"<>]+\.(zip|rar)' | sed 's/&amp;/&/g; s/ /%20/g' | sort -u | sed 's#^/documents/##')
           [ -n "$list" ] || list="ANDHRA_PRADESH.zip GUJARAT.rar"   # page unreachable: fail loudly below
           files="State_District_Subdistrict_PAN%20INDIA.rar $list"
           for f in $files; do
