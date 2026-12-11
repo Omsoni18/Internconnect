@@ -15,30 +15,38 @@ concurrency: soi-borders
 jobs:
   probe:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 90
     steps:
       - run: sudo apt-get update && sudo apt-get install -y unar gdal-bin
-      - name: Download
+      - name: Download (resumes when the server cuts the connection)
         run: |
           mkdir -p /tmp/soi && cd /tmp/soi
           base=https://surveyofindia.gov.in/documents
-          for f in "State_District_Subdistrict_PAN%20INDIA.rar" GUJARAT.rar CHANDIGARH.zip; do
-            curl -sSfL --retry 3 --max-time 1200 -A "Mozilla/5.0" -o "$(basename "${f//%20/_}")" "$base/$f" || echo "FAILED $f"
+          files="State_District_Subdistrict_PAN%20INDIA.rar ANDAMAN_&_NICOBAR_ISLANDS.zip ANDHRA_PRADESH.zip BIHAR.zip
+            CHANDIGARH.zip CHHATTISGARH.zip Dadra%20Nagar%20Haveli%20&%20Daman%20Diu.zip DELHI.zip GOA.zip GUJARAT.rar
+            HARYANA.zip JHARKHAND.zip KARNATAKA.zip KERALAM.rar LAKSHYADWEEP.zip MADHYA_PRADESH.rar MAHARASHTRA.rar
+            ODISHA.rar PUNDUCHERRY.zip PUNJAB.rar RAJASTHAN.zip SIKKIM.zip TAMILNADU.zip TELANGANA.zip TRIPURA.zip
+            UTTAR_PRADESH.zip UTTARAKHAND.zip WEST_BENGAL.zip"
+          for f in $files; do
+            out="${f//%20/_}"; out="${out//&/and}"
+            for try in $(seq 1 30); do
+              curl -sSL -C - --max-time 600 -A "Mozilla/5.0" -o "$out" "$base/$f" && break
+              echo "retry $try for $f"; sleep 3
+            done
           done
-          ls -lh
+          ls -l
       - name: Extract
         run: |
           cd /tmp/soi
-          for a in *.rar *.zip; do mkdir -p "x_${a%.*}"; unar -q -f -o "x_${a%.*}" "$a" || echo "EXTRACT FAILED $a"; done
-          find . -type f -not -name '*.rar' -not -name '*.zip' | head -200
+          for a in *.rar *.zip; do mkdir -p "x_${a%.*}"; unar -q -f -o "x_${a%.*}" "$a" >/dev/null || echo "EXTRACT FAILED $a"; done
+          find . -type f \( -name '*.shp' -o -name '*.gdb' -o -name '*.gpkg' \) | sort
+          du -sh /tmp/soi
       - name: Describe
         run: |
           cd /tmp/soi
-          find . \( -name '*.shp' -o -name '*.gdb' \) | while read -r p; do
+          find . -name '*.shp' | sort | while read -r p; do
             echo "=================== $p"
-            ogrinfo -ro -so -al "$p" 2>&1 | grep -v '^  *[0-9.-]*$' | head -60
-          done
-          find . -name '*.shp' | while read -r p; do
-            echo "=================== SAMPLE $p"
-            ogrinfo -ro -al -geom=NO -limit 3 "$p" 2>&1 | head -60
+            ogrinfo -ro -so -al "$p" 2>&1 | grep -E "Feature Count|Geometry:|^PROJCRS|^GEOGCRS|^[A-Za-z_0-9]+: (String|Integer|Real|Date)" | tr '\n' ' '
+            echo
+            ogrinfo -ro -al -geom=NO -limit 2 "$p" 2>&1 | sed -n '/OGRFeature/,$p' | head -30
           done
