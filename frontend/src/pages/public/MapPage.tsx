@@ -710,6 +710,30 @@ function RoutePanel({ target, me, setMe, onClose, onRoute, onFix, start, onShare
 
 // ------------------------------------------------------------------ page
 
+/** Village border tiles: from the website's own edge function when it's there (production), so
+ *  the many tile requests never reach the API server; otherwise from the API server. */
+function useVillageTiles() {
+  const [tiles, setTiles] = useState<VillageTiles | null>(null);
+  useEffect(() => {
+    let live = true;
+    (async () => {
+      try {
+        const r = await fetch("/tiles/villages/info");
+        if (r.ok && (r.headers.get("Content-Type") || "").includes("application/json")) {
+          const t = (await r.json()) as VillageTiles;
+          if (t.available) { if (live) setTiles(t); return; }
+        }
+      } catch { /* not deployed with the edge function */ }
+      try {
+        const t = await api<VillageTiles>("/geo/tiles/villages/");
+        if (live) setTiles(t);
+      } catch { /* no village layer */ }
+    })();
+    return () => { live = false; };
+  }, []);
+  return tiles;
+}
+
 export default function MapPage() {
   useDocumentTitle("Companies map");
   const { meta } = useMeta();
@@ -760,7 +784,7 @@ export default function MapPage() {
   const [route, setRoute] = useState<Route | null>(null);
   const [searched, setSearched] = useState<MapPlace | null>(null);
   const [area, setArea] = useState<SearchArea | null>(null);
-  const { data: villageTiles } = useApi<VillageTiles>("/geo/tiles/villages/");
+  const villageTiles = useVillageTiles();
   const [showBorder, setShowBorder] = useState(true);
   // Administrative borders: fetched by zoom level and view, kept while the page is open.
   const [adminOn, setAdminOn] = useState(true);

@@ -154,3 +154,25 @@ class OfficialBordersTests(BaseTestCase):
         out = StringIO()
         call_command("import_admin_areas", "--file", osm, "--file", soi, stdout=out)
         self.assertIn("up to date", out.getvalue())
+
+
+class LongKeyTests(BaseTestCase):
+    def test_long_keys_are_shortened_consistently(self):
+        from core.management.commands.import_admin_areas import short_key
+        long = "soi:subdistrict:andhra pradesh/sri potti sriramulu nellore/nellore (rural)"
+        self.assertLessEqual(len(short_key(long)), 40)
+        self.assertEqual(short_key(long), short_key(long))
+        self.assertEqual(short_key("soi:district:519"), "soi:district:519")
+
+
+class JsonLinesFileTests(BaseTestCase):
+    def test_imports_the_json_lines_layout(self):
+        with tempfile.NamedTemporaryFile(suffix=".json.gz", delete=False) as fh:
+            path = fh.name
+        rows = [area("soi:state:24", "state", "Gujarat", (68.1, 20.1, 74.5, 24.7), source="Survey of India")]
+        with gzip.open(path, "wt", encoding="utf-8") as fh:
+            fh.write(json.dumps({"format": "lines", "version": "2026-12-11", "levels": ["state"]}) + "\n")
+            for r in rows:
+                fh.write(json.dumps(r) + "\n")
+        call_command("import_admin_areas", "--file", path, stdout=StringIO())
+        self.assertEqual(AdminArea.objects.get(key="soi:state:24").name, "Gujarat")
