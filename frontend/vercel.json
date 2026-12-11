@@ -6,7 +6,15 @@
   "outputDirectory": "dist",
   "rewrites": [
     {
-      "source": "/api/(.*)",
+      "source": "/tiles/villages/info",
+      "destination": "/api/village-tiles?info=1"
+    },
+    {
+      "source": "/tiles/villages/:z/:x/:y.pbf",
+      "destination": "/api/village-tiles?z=:z&x=:x&y=:y"
+    },
+    {
+      "source": "/api/((?!village-tiles).*)",
       "destination": "https://internconnect-lw8j.onrender.com/api/$1"
     },
     {
@@ -14,7 +22,7 @@
       "destination": "https://internconnect-lw8j.onrender.com/media/$1"
     },
     {
-      "source": "/((?!api/|media/).*)",
+      "source": "/((?!api/|media/|tiles/).*)",
       "destination": "/index.html"
     }
   ],
