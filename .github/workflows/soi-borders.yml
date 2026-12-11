@@ -1,52 +1,94 @@
-# Official borders from the Survey of India's free Administrative Boundary Data Base (ABDB).
-# Step 1 (this version): download and describe the files, so the converter matches their fields.
+# Official borders from the Survey of India's free Administrative Boundary Data Base (ABDB):
+# states, districts and sub-districts for all of India, and villages for every state the Survey
+# has published so far. Run it from the Actions tab ("Run workflow"); it also refreshes monthly.
+#  * States, districts and sub-districts -> backend/data/soi/admin_areas.json.gz, through a pull
+#    request (the server imports it into PostGIS on boot, like the OpenStreetMap borders).
+#  * Villages (about 6 lakh) -> map tiles (villages.pmtiles) attached to the "soi-villages"
+#    release; the server reads tiles from it (core/village_tiles.py).
+# On a pull request that changes this file or the script, it only builds and reports (no upload).
 name: Survey of India borders
 
 on:
   workflow_dispatch:
+  schedule:
+    - cron: "41 4 3 * *"   # 04:41 UTC on the 3rd of each month
   pull_request:
     paths: [".github/workflows/soi-borders.yml", "scripts/build_soi_areas.py"]
 
 permissions:
-  contents: read
+  contents: write
+  pull-requests: write
 
 concurrency: soi-borders
 
 jobs:
-  probe:
+  build:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 150
     steps:
-      - run: sudo apt-get update && sudo apt-get install -y unar gdal-bin
-      - name: Download (resumes when the server cuts the connection)
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y unar gdal-bin python3-shapely build-essential libsqlite3-dev zlib1g-dev
+      - name: Install tippecanoe (vector tiles)
+        run: |
+          git clone --depth 1 --branch 2.79.0 https://github.com/felt/tippecanoe.git /tmp/tippecanoe
+          make -C /tmp/tippecanoe -j4 >/dev/null && sudo make -C /tmp/tippecanoe install >/dev/null
+          tippecanoe --version
+      - name: Download from surveyofindia.gov.in (resumes when the server cuts the connection)
         run: |
           mkdir -p /tmp/soi && cd /tmp/soi
           base=https://surveyofindia.gov.in/documents
-          files="State_District_Subdistrict_PAN%20INDIA.rar ANDAMAN_&_NICOBAR_ISLANDS.zip ANDHRA_PRADESH.zip BIHAR.zip
-            CHANDIGARH.zip CHHATTISGARH.zip Dadra%20Nagar%20Haveli%20&%20Daman%20Diu.zip DELHI.zip GOA.zip GUJARAT.rar
-            HARYANA.zip JHARKHAND.zip KARNATAKA.zip KERALAM.rar LAKSHYADWEEP.zip MADHYA_PRADESH.rar MAHARASHTRA.rar
-            ODISHA.rar PUNDUCHERRY.zip PUNJAB.rar RAJASTHAN.zip SIKKIM.zip TAMILNADU.zip TELANGANA.zip TRIPURA.zip
-            UTTAR_PRADESH.zip UTTARAKHAND.zip WEST_BENGAL.zip"
+          # The village page lists one file per state; read it so newly published states are picked up.
+          list=$(curl -sSL --retry 5 -A "Mozilla/5.0" https://surveyofindia.gov.in/pages/village-boundary-data-base-of-entire-india \
+                 | grep -oE '/documents/[^"]+\.(zip|rar)' | sed 's/&amp;/&/g' | sort -u | sed 's#^/documents/##')
+          [ -n "$list" ] || list="ANDHRA_PRADESH.zip GUJARAT.rar"   # page unreachable: fail loudly below
+          files="State_District_Subdistrict_PAN%20INDIA.rar $list"
           for f in $files; do
-            out="${f//%20/_}"; out="${out//&/and}"
-            for try in $(seq 1 30); do
-              curl -sSL -C - --max-time 600 -A "Mozilla/5.0" -o "$out" "$base/$f" && break
+            out=$(printf '%s' "$f" | sed 's/%20/_/g; s/&amp;/and/g; s/&/and/g')
+            ok=""
+            for try in $(seq 1 40); do
+              if curl -sSL -C - --max-time 600 -A "Mozilla/5.0" -o "$out" "$base/$f"; then ok=1; break; fi
               echo "retry $try for $f"; sleep 3
             done
+            [ -n "$ok" ] || { echo "::error::Could not download $f"; exit 1; }
           done
           ls -l
-      - name: Extract
+          for a in *.rar *.zip; do mkdir -p "x_${a%.*}"; unar -q -f -o "x_${a%.*}" "$a" >/dev/null; done
+          rm -f *.rar *.zip
+      - name: Build borders and villages
         run: |
-          cd /tmp/soi
-          for a in *.rar *.zip; do mkdir -p "x_${a%.*}"; unar -q -f -o "x_${a%.*}" "$a" >/dev/null || echo "EXTRACT FAILED $a"; done
-          find . -type f \( -name '*.shp' -o -name '*.gdb' -o -name '*.gpkg' \) | sort
-          du -sh /tmp/soi
-      - name: Describe
+          python3 scripts/build_soi_areas.py /tmp/soi --out backend/data/soi/admin_areas.json.gz \
+            --villages /tmp/villages.geojsonseq --version "$(date -u +%Y-%m-%d)"
+          ls -lh /tmp/villages.geojsonseq
+      - name: Make village map tiles
         run: |
-          cd /tmp/soi
-          find . -name '*.shp' | sort | while read -r p; do
-            echo "=================== $p"
-            ogrinfo -ro -so -al "$p" 2>&1 | grep -E "Feature Count|Geometry:|^PROJCRS|^GEOGCRS|^[A-Za-z_0-9]+: (String|Integer|Real|Date)" | tr '\n' ' '
-            echo
-            ogrinfo -ro -al -geom=NO -limit 2 "$p" 2>&1 | sed -n '/OGRFeature/,$p' | head -30
-          done
+          tippecanoe -o /tmp/villages.pmtiles -l villages -n "Villages of India" \
+            -A "Village borders © Survey of India" -Z10 -z13 --use-attribute-for-id=id \
+            --detect-shared-borders --no-tile-size-limit --no-feature-limit --read-parallel --force \
+            /tmp/villages.geojsonseq
+          ls -lh /tmp/villages.pmtiles
+          rm /tmp/villages.geojsonseq
+      - name: Publish the village tiles
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view soi-villages >/dev/null 2>&1 || gh release create soi-villages --title "Survey of India village borders" \
+            --notes "Map tiles of village borders from the Survey of India's Administrative Boundary Data Base (© Survey of India), built by the 'Survey of India borders' workflow. The website reads them from here."
+          gh release upload soi-villages /tmp/villages.pmtiles --clobber
+      - name: Open a pull request with the new borders
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: soi-data-update
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add backend/data/soi
+          if git diff --cached --quiet; then echo "No changes"; exit 0; fi
+          git checkout -b "$BRANCH"
+          git commit -m "Update Survey of India borders (data/soi)"
+          git push -f origin "$BRANCH"
+          [ -n "$(gh pr list --head "$BRANCH" --state open --json number -q '.[0].number')" ] || \
+            gh pr create --base main --head "$BRANCH" --title "Update Survey of India borders" \
+              --body "States, districts and sub-districts from the Survey of India's Administrative Boundary Data Base (© Survey of India). Tap **Approve workflows to run**, then merge once the checks pass."
+          gh pr merge "$BRANCH" --squash --delete-branch --auto || echo "Auto-merge is off: merge the pull request once its checks pass."
