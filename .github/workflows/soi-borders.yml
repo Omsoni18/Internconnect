@@ -1,0 +1,44 @@
+# Official borders from the Survey of India's free Administrative Boundary Data Base (ABDB).
+# Step 1 (this version): download and describe the files, so the converter matches their fields.
+name: Survey of India borders
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: [".github/workflows/soi-borders.yml", "scripts/build_soi_areas.py"]
+
+permissions:
+  contents: read
+
+concurrency: soi-borders
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - run: sudo apt-get update && sudo apt-get install -y unar gdal-bin
+      - name: Download
+        run: |
+          mkdir -p /tmp/soi && cd /tmp/soi
+          base=https://surveyofindia.gov.in/documents
+          for f in "State_District_Subdistrict_PAN%20INDIA.rar" GUJARAT.rar CHANDIGARH.zip; do
+            curl -sSfL --retry 3 --max-time 1200 -A "Mozilla/5.0" -o "$(basename "${f//%20/_}")" "$base/$f" || echo "FAILED $f"
+          done
+          ls -lh
+      - name: Extract
+        run: |
+          cd /tmp/soi
+          for a in *.rar *.zip; do mkdir -p "x_${a%.*}"; unar -q -f -o "x_${a%.*}" "$a" || echo "EXTRACT FAILED $a"; done
+          find . -type f -not -name '*.rar' -not -name '*.zip' | head -200
+      - name: Describe
+        run: |
+          cd /tmp/soi
+          find . \( -name '*.shp' -o -name '*.gdb' \) | while read -r p; do
+            echo "=================== $p"
+            ogrinfo -ro -so -al "$p" 2>&1 | grep -v '^  *[0-9.-]*$' | head -60
+          done
+          find . -name '*.shp' | while read -r p; do
+            echo "=================== SAMPLE $p"
+            ogrinfo -ro -al -geom=NO -limit 3 "$p" 2>&1 | head -60
+          done
