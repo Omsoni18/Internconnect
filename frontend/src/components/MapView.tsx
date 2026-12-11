@@ -189,8 +189,17 @@ export const AMENITY_STYLE: Record<string, { color: string; icon: string; label:
 /** A searched place: a pin, plus its outline when OpenStreetMap has one (city / town / village boundary),
  * or an approximate circle of approxKm when it only has a point. */
 export type SearchArea = { at: LatLng; label: string; outline: any | null; bbox: [number, number, number, number] | null; pin: boolean; approxKm?: number | null; source?: string;
-  /** a village or locality: outline it with the official village border under the pin, when there is one */
-  village?: boolean };
+  /** Outline from the official village / urban-unit tiles under the pin: "village" (any unit, first
+   *  choice), "town" (an urban unit, first choice), "city" (an urban unit, only when the server found
+   *  no real border) */
+  tiles?: "village" | "town" | "city";
+  /** the server's answer is in (outline may still be null) */
+  checked?: boolean;
+  /** the server's outline is only the built-up area, not a border */
+  builtup?: boolean };
+
+/** A place name on the base map (city, town, village...) the user tapped. */
+export type MapPlaceLabel = { name: string; kind: string; at: LatLng };
 
 /** Village borders as vector tiles (Survey of India), from /geo/tiles/villages/. */
 export type VillageTiles = { available: boolean; tiles?: string; minzoom?: number; maxzoom?: number; attribution?: string };
@@ -208,7 +217,7 @@ function villageCardHtml(p: Record<string, any>) {
 
 export function ExploreMap({ companies, places, selection, onSelect, me, fitKey, route, styleKey, tilt, onViewport, circle, focus, area, streetView = false, onStreetViewDone, follow = null, amenities = [], onAmenity, heatmap = false,
   heatOpacity = 0.75, terrain = false, terrainShade = 0.5, measuring = false, onMeasuringChange, onContext, initialView = null, rememberView = false, startAt = null,
-  admin = null, adminOn = true, selectedArea = null, onAreaClick, fitBox = null, villages = null }: {
+  admin = null, adminOn = true, selectedArea = null, onAreaClick, fitBox = null, villages = null, onPlaceLabel }: {
   companies: MapCompany[];
   places: MapPlace[];
   selection: Selection;
@@ -261,6 +270,8 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
   fitBox?: { box: [number, number, number, number]; n: number } | null;
   /** village borders (vector tiles); null hides them */
   villages?: VillageTiles | null;
+  /** a place name on the base map was tapped */
+  onPlaceLabel?: (p: MapPlaceLabel) => void;
 }) {
   const [status, setStatus] = useState<"loading" | "slow" | "ready" | "failed">("loading");
   const el = useRef<HTMLDivElement>(null);
@@ -275,8 +286,8 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
   const selKey = selection ? `${selection.kind}:${selection.id}` : "";
   const live = useRef({ onSelect, onViewport, selKey, streetView, onStreetViewDone, onAmenity, amenities, heat: heatmap, terrain, terrainShade, measuring, onContext, onMeasuringChange, following: false });
   live.current = { ...live.current, onSelect, onViewport, selKey, streetView, onStreetViewDone, onAmenity, amenities, terrain, terrainShade, measuring, onContext, onMeasuringChange };
-  const adminLive = useRef({ on: adminOn, onAreaClick, hover: null as number | null, selected: selectedArea });
-  adminLive.current = { ...adminLive.current, on: adminOn, onAreaClick };
+  const adminLive = useRef({ on: adminOn, onAreaClick, onPlaceLabel, hover: null as number | null, selected: selectedArea });
+  adminLive.current = { ...adminLive.current, on: adminOn, onAreaClick, onPlaceLabel };
   const adminData = useRef<any>({ type: "FeatureCollection", features: [] });
   const villagesRef = useRef<VillageTiles | null>(villages);
   villagesRef.current = villages?.available && villages.tiles ? villages : null;
@@ -347,10 +358,10 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
     if (!m.getSource("admin")) {
       m.addSource("admin", { type: "geojson", data: adminData.current, promoteId: "id",
         attribution: "Borders: © Survey of India · © OpenStreetMap contributors" });
-      // Invisible fill to catch the pointer; tinted on hover, orange when selected.
+      // Invisible fill to catch the pointer; tinted on hover, red (like a searched place) when selected.
       m.addLayer({ id: "admin-fill", type: "fill", source: "admin",
-        paint: { "fill-color": ["case", ["boolean", ["feature-state", "selected"], false], "#f08a24", "#5f6b7a"],
-          "fill-opacity": ["case", ["boolean", ["feature-state", "selected"], false], 0.1,
+        paint: { "fill-color": ["case", ["boolean", ["feature-state", "selected"], false], "#e5383b", "#5f6b7a"],
+          "fill-opacity": ["case", ["boolean", ["feature-state", "selected"], false], 0.07,
             ["boolean", ["feature-state", "hover"], false], 0.07, 0] } });
       for (const lvl of ADMIN_LEVELS) {
         const st = ADMIN_LINE[lvl];
@@ -360,7 +371,8 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
             ...(st.dash[1] ? { "line-dasharray": st.dash } : {}) } });
       }
       m.addLayer({ id: "admin-line-selected", type: "line", source: "admin", filter: ["==", ["get", "id"], -1],
-        layout: { "line-join": "round" }, paint: { "line-color": "#f08a24", "line-width": ["interpolate", ["linear"], ["zoom"], 4, 2, 12, 3.5] } });
+        layout: { "line-join": "round", "line-cap": "round" },
+        paint: { "line-color": "#d93025", "line-width": ["interpolate", ["linear"], ["zoom"], 4, 2, 12, 3.2], "line-dasharray": [3, 2] } });
       for (const lvl of ADMIN_LEVELS) {
         const lb = ADMIN_LABEL[lvl];
         m.addLayer({ id: `admin-label-${lvl}`, type: "symbol", source: "admin", minzoom: lb.min, maxzoom: lb.max,
@@ -511,6 +523,24 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
       if (id != null) m.setFeatureState({ source: "admin", id }, { hover: true });
       adminLive.current.hover = id;
     };
+    // A place name on the base map (OpenMapTiles "place" layer): tapping it shows that place and its area.
+    const LABEL_KIND: Record<string, string> = { state: "state", province: "state", city: "city", town: "town", village: "village",
+      hamlet: "hamlet", isolated_dwelling: "hamlet", suburb: "suburb", quarter: "quarter", neighbourhood: "neighbourhood" };
+    const pickPlaceLabel = (pt: maplibregl.Point): MapPlaceLabel | null => {
+      if (!adminLive.current.onPlaceLabel) return null;
+      const layers = (m.getStyle()?.layers || []).filter((l: any) => l.type === "symbol" && l["source-layer"] === "place").map((l) => l.id);
+      if (!layers.length) return null;
+      const box: [maplibregl.PointLike, maplibregl.PointLike] = [[pt.x - 6, pt.y - 6], [pt.x + 6, pt.y + 6]];
+      for (const f of m.queryRenderedFeatures(box, { layers })) {
+        const p: any = f.properties || {};
+        const kind = LABEL_KIND[p.class];
+        const name = p["name:en"] || p.name_en || p["name:latin"] || p.name;
+        if (!kind || !name || f.geometry.type !== "Point") continue;
+        const [lng, lat] = (f.geometry as any).coordinates;
+        return { name, kind, at: { lat, lng } };
+      }
+      return null;
+    };
     // Villages (finest level, from VILLAGE_MIN): used unless a city limit or ward is under the pointer.
     const pickVillage = (pt: maplibregl.PointLike, areaHit: maplibregl.MapGeoJSONFeature | null) => {
       if (!adminLive.current.on || !m.getLayer("village-fill") || m.getZoom() < VILLAGE_MIN) return null;
@@ -553,6 +583,12 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
       }
       if (!live.current.streetView) {
         if (live.current.following || m.queryRenderedFeatures(e.point, { layers: ["amenities"] }).length) return;
+        const label = pickPlaceLabel(e.point);
+        if (label) {
+          village.current.popup?.remove();
+          adminLive.current.onPlaceLabel?.(label);
+          return;
+        }
         const hit = pickArea(e.point);
         const v = pickVillage(e.point, hit);
         village.current.popup?.remove();
@@ -641,7 +677,7 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
     const m = map.current;
     if (!m) return;
     // The official village border already outlines this search: keep it, don't swap in the server's.
-    const villageShown = !!area?.village && village.current.foundFor === `${area.at.lat},${area.at.lng}`;
+    const villageShown = !!area?.tiles && village.current.foundFor === `${area.at.lat},${area.at.lng}`;
     const approx = area && !area.outline && area.approxKm ? circlePolygon(area.at, area.approxKm) : null;
     areaData.current = { type: "FeatureCollection", features: villageShown ? [] : area?.outline ? [{ type: "Feature", geometry: area.outline, properties: { approx: 0 } }]
       : approx ? [{ ...approx, properties: { approx: 1 } }] : [] };
@@ -677,15 +713,21 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
   useEffect(() => {
     const m = map.current;
     if (!m) return;
+    // Already outlined for this place (the server's answer came in later): keep it.
+    if (area?.tiles && village.current.foundFor === `${area.at.lat},${area.at.lng}` && village.current.selected != null) return;
     if (village.current.selected != null) selectVillage(m, null);
     village.current.foundFor = "";
-    if (!area?.village || !villagesRef.current) return;
+    if (!area?.tiles || !villagesRef.current) return;
+    // A city: only when the server found no real border (the built-up area doesn't count).
+    if (area.tiles === "city" && !(area.checked && (!area.outline || area.builtup))) return;
+    const urbanOnly = area.tiles !== "village";
     const at = area.at;
     let done = false;
     const tryFind = () => {
       if (done || m.getZoom() < VILLAGE_MIN || !m.getLayer("village-fill")) return;
       const hit = m.queryRenderedFeatures(m.project([at.lng, at.lat]), { layers: ["village-fill"] })[0];
       if (!hit || hit.id == null) return;
+      if (urbanOnly && !["urban", "partly urban"].includes(hit.properties?.c)) { done = true; return; }  // keep the server's outline
       done = true;
       village.current.foundFor = `${at.lat},${at.lng}`;
       selectVillage(m, Number(hit.id));
@@ -703,9 +745,10 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
     // Far out: go close enough for village borders to show.
     const nudge = window.setTimeout(() => { if (!done && m.getZoom() < VILLAGE_MIN && !m.isMoving()) m.easeTo({ center: [at.lng, at.lat], zoom: 13.5, duration: 700 }); }, 1500);
     m.on("idle", tryFind);
+    if (!m.isMoving()) tryFind();  // the map may be idle already (it won't fire again)
     const stop = window.setTimeout(() => m.off("idle", tryFind), 30000);
     return () => { done = true; m.off("idle", tryFind); clearTimeout(stop); clearTimeout(nudge); };
-  }, [area?.at.lat, area?.at.lng, area?.village, villages?.tiles]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [area?.at.lat, area?.at.lng, area?.tiles, area?.checked, villages?.tiles]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     circleData.current = { type: "FeatureCollection", features: circle ? [circlePolygon(circle.at, circle.km)] : [] };
