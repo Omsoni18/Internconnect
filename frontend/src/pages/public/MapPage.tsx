@@ -791,6 +791,12 @@ export default function MapPage() {
   const adminCache = useRef(new Map<number, any>());
   const adminDone = useRef(new Set<string>());
   const [admin, setAdmin] = useState<any>(null);
+  // Border data version: part of every border request, so shapes cached by the browser before the
+  // borders were re-imported (whose area ids no longer exist) are never used.
+  const adminVer = useRef<Promise<string> | null>(null);
+  const lastView = useRef<{ bbox: [number, number, number, number]; z: number } | null>(null);
+  const borderVersion = () => (adminVer.current ??= api<{ stamp?: string }>("/geo/areas/coverage/")
+    .then((c) => c.stamp || "").catch(() => ""));
   const [areaSel, setAreaSel] = useState<AreaDetail | null>(null);
   const [fitBox, setFitBox] = useState<{ box: [number, number, number, number]; n: number } | null>(null);
   const addAdmin = (features: any[]) => {
@@ -801,6 +807,8 @@ export default function MapPage() {
     if (added) setAdmin({ type: "FeatureCollection", features: [...adminCache.current.values()] });
   };
   const loadAdmin = async (bbox: [number, number, number, number], z: number) => {
+    lastView.current = { bbox, z };
+    const v = await borderVersion();
     // States once for all of India; finer levels per ~1° tile of the view (so panning reuses them).
     const want: string[] = [];
     const reqs: { levels: string[]; box: number[] }[] = [];
@@ -814,7 +822,7 @@ export default function MapPage() {
     }
     for (const r of reqs) {
       try {
-        const fc = await api<{ features: any[] }>("/geo/areas/", { params: { level: r.levels.join(","), bbox: r.box.map((x) => x.toFixed(3)).join(",") } });
+        const fc = await api<{ features: any[] }>("/geo/areas/", { params: { level: r.levels.join(","), bbox: r.box.map((x) => x.toFixed(3)).join(","), v } });
         addAdmin(fc.features);
       } catch { want.forEach((k) => adminDone.current.delete(k)); if (r.levels[0] === "state") adminDone.current.delete("state"); }
     }
@@ -830,7 +838,17 @@ export default function MapPage() {
       setAreaSel(d);
       select(null);
       if (fit) setFitBox({ box: d.bbox, n: Date.now() });
-    } catch { toast("Couldn't load that area. Try again.", "danger"); }
+    } catch (e: any) {
+      if (e?.status === 404) {
+        // The borders were updated since this page loaded: fetch the new ones for this view.
+        adminVer.current = Promise.resolve(String(Date.now()));
+        adminCache.current.clear();
+        adminDone.current.clear();
+        setAdmin(null);
+        if (lastView.current) loadAdmin(lastView.current.bbox, lastView.current.z);
+        toast("The borders were just updated. Tap the area again.", "info");
+      } else toast("Couldn't load that area. Try again.", "danger");
+    }
   };
   // Back to no starting point: no distance sorting, radius or area outline.
   const clearOrigin = () => { setOrigin(null); setOtherPlace(""); setArea(null); update({ radius: "" }, false); };

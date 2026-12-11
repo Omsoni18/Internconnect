@@ -123,6 +123,9 @@ class AdminAreaTests(BaseTestCase):
         c = self.client.get(self.url("/geo/areas/coverage/")).json()
         self.assertEqual(c["counts"], {"state": 1, "district": 1, "subdistrict": 1, "municipality": 0, "ward": 0})
         self.assertEqual(c["detail_states"], ["Maharashtra"])
+        stamp = DataImport.objects.get(key="admin-areas").note
+        self.assertTrue(stamp)
+        self.assertEqual(c["stamp"], stamp)  # changes with each import, so the map refetches borders
 
 
 class OfficialBordersTests(BaseTestCase):
