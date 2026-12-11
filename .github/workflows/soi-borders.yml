@@ -46,13 +46,21 @@ jobs:
             out=$(printf '%s' "$f" | sed 's/%20/_/g; s/&amp;/and/g; s/&/and/g')
             ok=""
             for try in $(seq 1 40); do
-              if curl -sSL -C - --max-time 600 -A "Mozilla/5.0" -o "$out" "$base/$f"; then ok=1; break; fi
+              if curl -sSL -C - --max-time 600 -A "Mozilla/5.0" -o "$out" "$base/$f" && lsar "$out" >/dev/null 2>&1; then ok=1; break; fi
+              # An error page instead of the archive: start that file again.
+              if [ -f "$out" ] && [ "$(stat -c %s "$out")" -lt 20000 ] && ! lsar "$out" >/dev/null 2>&1; then rm -f "$out"; fi
               echo "retry $try for $f"; sleep 3
             done
-            [ -n "$ok" ] || { echo "::error::Could not download $f"; exit 1; }
+            if [ -z "$ok" ]; then
+              case "$f" in State_*) echo "::error::Could not download $f"; exit 1;; esac
+              echo "::warning::Skipped $f (the server didn't send the file)"; rm -f "$out"
+            fi
           done
           ls -l
-          for a in *.rar *.zip; do mkdir -p "x_${a%.*}"; unar -q -f -o "x_${a%.*}" "$a" >/dev/null; done
+          for a in *.rar *.zip; do
+            mkdir -p "x_${a%.*}"
+            unar -q -f -o "x_${a%.*}" "$a" >/dev/null || echo "::warning::Could not open $a"
+          done
           rm -f *.rar *.zip
       - name: Build borders and villages
         run: |
