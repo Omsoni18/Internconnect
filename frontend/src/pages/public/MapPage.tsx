@@ -1,7 +1,7 @@
 import PlaceField from "../../components/PlaceField";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { AMENITY_STYLE, ExploreMap, adminLevelsAt, savedMapView, type Amenity, type ContextAction, type SearchArea, type VillageTiles } from "../../components/MapView";
+import { AMENITY_STYLE, ExploreMap, adminLevelsAt, savedMapView, type Amenity, type ContextAction, type MapPlaceLabel, type SearchArea, type VillageTiles } from "../../components/MapView";
 import { fmtCoords } from "../../lib/measure";
 import { describeSmartQuery, looksLikeSmartQuery, parseSmartQuery, smartQueryParams, type SmartQuery } from "../../lib/smartSearch";
 import { addRecent, clearRecent, loadRecent, type RecentSearch } from "../../lib/recent";
@@ -791,6 +791,12 @@ export default function MapPage() {
   const adminCache = useRef(new Map<number, any>());
   const adminDone = useRef(new Set<string>());
   const [admin, setAdmin] = useState<any>(null);
+  // Border data version: part of every border request, so shapes cached by the browser before the
+  // borders were re-imported (whose area ids no longer exist) are never used.
+  const adminVer = useRef<Promise<string> | null>(null);
+  const lastView = useRef<{ bbox: [number, number, number, number]; z: number } | null>(null);
+  const borderVersion = () => (adminVer.current ??= api<{ stamp?: string }>("/geo/areas/coverage/")
+    .then((c) => c.stamp || "").catch(() => ""));
   const [areaSel, setAreaSel] = useState<AreaDetail | null>(null);
   const [fitBox, setFitBox] = useState<{ box: [number, number, number, number]; n: number } | null>(null);
   const addAdmin = (features: any[]) => {
@@ -801,6 +807,8 @@ export default function MapPage() {
     if (added) setAdmin({ type: "FeatureCollection", features: [...adminCache.current.values()] });
   };
   const loadAdmin = async (bbox: [number, number, number, number], z: number) => {
+    lastView.current = { bbox, z };
+    const v = await borderVersion();
     // States once for all of India; finer levels per ~1° tile of the view (so panning reuses them).
     const want: string[] = [];
     const reqs: { levels: string[]; box: number[] }[] = [];
@@ -814,7 +822,7 @@ export default function MapPage() {
     }
     for (const r of reqs) {
       try {
-        const fc = await api<{ features: any[] }>("/geo/areas/", { params: { level: r.levels.join(","), bbox: r.box.map((x) => x.toFixed(3)).join(",") } });
+        const fc = await api<{ features: any[] }>("/geo/areas/", { params: { level: r.levels.join(","), bbox: r.box.map((x) => x.toFixed(3)).join(","), v } });
         addAdmin(fc.features);
       } catch { want.forEach((k) => adminDone.current.delete(k)); if (r.levels[0] === "state") adminDone.current.delete("state"); }
     }
@@ -830,7 +838,17 @@ export default function MapPage() {
       setAreaSel(d);
       select(null);
       if (fit) setFitBox({ box: d.bbox, n: Date.now() });
-    } catch { toast("Couldn't load that area. Try again.", "danger"); }
+    } catch (e: any) {
+      if (e?.status === 404) {
+        // The borders were updated since this page loaded: fetch the new ones for this view.
+        adminVer.current = Promise.resolve(String(Date.now()));
+        adminCache.current.clear();
+        adminDone.current.clear();
+        setAdmin(null);
+        if (lastView.current) loadAdmin(lastView.current.bbox, lastView.current.z);
+        toast("The borders were just updated. Tap the area again.", "info");
+      } else toast("Couldn't load that area. Try again.", "danger");
+    }
   };
   // Back to no starting point: no distance sorting, radius or area outline.
   const clearOrigin = () => { setOrigin(null); setOtherPlace(""); setArea(null); update({ radius: "" }, false); };
@@ -885,15 +903,21 @@ export default function MapPage() {
     suburb: "locality", neighbourhood: "locality", quarter: "locality", district: "district", county: "district", state_district: "district", state: "state" };
   const showArea = (label: string, at: LatLng, kind: string, pin = true, osm = "") => {
     const k = AREA_KINDS[kind];
-    setArea({ label, at, outline: null, bbox: null, pin, approxKm: null, village: k === "village" || k === "locality" });
+    // Villages, localities and towns: the official (Survey of India) unit under the pin; cities: only
+    // when OpenStreetMap / the city-limits data has no border for them.
+    const tiles = k === "village" || k === "locality" ? "village" : k === "town" ? "town" : k === "city" ? "city" : undefined;
+    setArea({ label, at, outline: null, bbox: null, pin, approxKm: null, tiles });
     setShowBorder(true);
     if (!k) return;  // a street, shop or building: just the pin
-    api<{ result: { geometry: any; bbox: [number, number, number, number]; source?: string } | null; approx_km: number | null }>("/geo/boundary/", { params: { at: `${at.lat},${at.lng}`, kind: k, name: label, ...(osm ? { osm } : {}) } })
-      .then((r) => setArea((cur) => (cur && cur.at.lat === at.lat && cur.at.lng === at.lng
-        // No circles: a real border, else the built-up area (server), else just the pin.
-        ? (r.result ? { ...cur, outline: r.result.geometry, bbox: r.result.bbox, source: r.result.source } : cur)
-        : cur)))
-      .catch(() => { /* the pin alone is fine */ });
+    const mark = (r: { result: { geometry: any; bbox: [number, number, number, number]; source?: string; builtup?: boolean } | null } | null) =>
+      setArea((cur) => (cur && cur.at.lat === at.lat && cur.at.lng === at.lng
+        // No circles: a real border, else the official unit (tiles), else the built-up area, else just the pin.
+        ? (r?.result ? { ...cur, outline: r.result.geometry, bbox: r.result.bbox, source: r.result.source, builtup: !!r.result.builtup, checked: true }
+          : { ...cur, checked: true })
+        : cur));
+    api<{ result: { geometry: any; bbox: [number, number, number, number]; source?: string; builtup?: boolean } | null; approx_km: number | null }>("/geo/boundary/", { params: { at: `${at.lat},${at.lng}`, kind: k, name: label, ...(osm ? { osm } : {}) } })
+      .then(mark)
+      .catch(() => mark(null));
   };
   const viewport = useRef<[number, number, number, number] | null>(null);
   const geoResults = useGeoSearch(focus ? q : "", me);
@@ -1067,6 +1091,17 @@ export default function MapPage() {
     setOrigin({ label: r.name, at: { lat: r.lat, lng: r.lng } });
     showArea(r.name, { lat: r.lat, lng: r.lng }, r.area || r.type, false, r.osm);  // the searched pin below marks the spot
     setSearched({ id, name: r.name, kind: "search", category: null, category_slug: null, city_name: r.label, address: r.label, location: { lat: r.lat, lng: r.lng, precise: true } });
+    update({ q: "", place: id, company: "" }, false);
+  };
+  // A place name tapped on the map: show it like a search result, with its area outlined.
+  const KIND_LABEL: Record<string, string> = { state: "State", city: "City", town: "Town", village: "Village", hamlet: "Village",
+    suburb: "Locality", quarter: "Locality", neighbourhood: "Locality" };
+  const tapPlace = (p: MapPlaceLabel) => {
+    const id = `geo:${p.at.lat},${p.at.lng}`;
+    setOrigin({ label: p.name, at: p.at });
+    showArea(p.name, p.at, p.kind, false);
+    setSearched({ id, name: p.name, kind: "search", category: KIND_LABEL[p.kind] || null, category_slug: null, city_name: KIND_LABEL[p.kind] || "",
+      address: "", location: { lat: p.at.lat, lng: p.at.lng, precise: true } });
     update({ q: "", place: id, company: "" }, false);
   };
   const matching = focus && q.trim().length >= 2 ? companies.filter((c) => c.name.toLowerCase().includes(q.toLowerCase())).slice(0, 4) : [];
@@ -1256,6 +1291,7 @@ export default function MapPage() {
           onContext={onContext} initialView={initialView} rememberView startAt={startAt}
           admin={admin} adminOn={adminOn} selectedArea={areaSel?.id ?? (params.area ? Number(params.area) : null)} onAreaClick={(id) => pickArea(id)} fitBox={fitBox}
           villages={adminOn && villageTiles?.available ? villageTiles : null}
+          onPlaceLabel={tapPlace}
           onSelect={(s) => select(s)} onViewport={onViewport}
           fitKey={`${params.q}|${params.category}|${params.hiring}|${params.kind}|${params.internship_type}|${params.duration}|${params.area}|${!!data}|${origin ? `${origin.at.lat},${origin.at.lng}` : ""}|${radius}|${resetN}`}
         />

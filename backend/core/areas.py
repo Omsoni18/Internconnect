@@ -19,7 +19,7 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 
-from .models import AdminArea
+from .models import AdminArea, DataImport
 
 LEVELS = list(AdminArea.Level.values)
 LEVEL_LABEL = dict(AdminArea.Level.choices)
@@ -126,5 +126,8 @@ def area_coverage(request):
                          .filter(Exists(AdminArea.objects.filter(state=OuterRef("pk"), level="subdistrict")))
                          .order_by("name").values_list("name", flat=True))
     version = AdminArea.objects.order_by("-dataset_version").values_list("dataset_version", flat=True).first()
+    # "stamp" changes with every import: the map adds it to its border requests, so browsers never
+    # reuse border shapes (and area ids) from before an import.
+    stamp = DataImport.objects.filter(key="admin-areas").values_list("note", flat=True).first() or ""
     return _cache(Response({"counts": {lvl: counts.get(lvl, 0) for lvl in LEVELS},
-                            "detail_states": detail_states, "version": version}), 60 * 30)
+                            "detail_states": detail_states, "version": version, "stamp": stamp}), 60 * 5)
