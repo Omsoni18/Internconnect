@@ -22,6 +22,7 @@ from pathlib import Path
 
 from django.conf import settings
 from django.core.cache import cache
+from django.db import connection
 from rest_framework.decorators import api_view, permission_classes, throttle_classes
 from rest_framework.exceptions import APIException, ValidationError
 from rest_framework.permissions import AllowAny
@@ -431,6 +432,80 @@ def _contains(area, lat, lng, slack=0.02):
     return w - slack <= lng <= e + slack and s - slack <= lat <= n + slack
 
 
+# Which imported border level (core.AdminArea) answers each searched kind.
+_ADMIN_LEVEL_FOR_KIND = {"state": "state", "district": "district", "city": "municipality", "town": "municipality"}
+
+
+def _admin_area(kind, name, lat, lng):
+    """The imported border (states, districts, talukas, city limits; see import_admin_areas) of the
+    searched kind whose name matches and that contains the point."""
+    from .models import AdminArea
+    level = _ADMIN_LEVEL_FOR_KIND.get(kind)
+    if not level or not name:
+        return None
+    with connection.cursor() as cur:
+        cur.execute("SELECT id, name, geojson, west, south, east, north, source FROM core_adminarea WHERE level = %s "
+                    "AND ST_Intersects(geom, ST_SetSRID(ST_MakePoint(%s, %s), 4326)) ORDER BY area_km2", [level, lng, lat])
+        rows = cur.fetchall()
+    for pk, aname, geo, w, s, e, n, source in rows:
+        if _same_place(aname, name):
+            return {"name": aname, "label": aname, "type": AdminArea.Level(level).label, "level": _KIND_LEVEL[kind],
+                    "bbox": [w, s, e, n], "geometry": json.loads(geo), "source": source, "admin_area": pk}
+    return None
+
+
+# Built-up area: when OpenStreetMap has no border for a place (most villages and towns are mapped
+# as a single point), its real extent on the ground is the land mapped around it as residential,
+# commercial or industrial. Merged and outlined, that is the area people know as "the village".
+BUILTUP_RADIUS_M = {"village": 1500, "locality": 1200, "town": 3500, "city": 9000}
+BUILTUP_LANDUSE = "residential|commercial|retail|industrial"
+
+
+def _builtup_area(kind, name, lat, lng):
+    radius = BUILTUP_RADIUS_M.get(kind)
+    if not radius:
+        return None
+    query = (f'[out:json][timeout:25];(way(around:{radius},{lat},{lng})["landuse"~"^({BUILTUP_LANDUSE})$"];);'
+             "out geom 4000;")
+    data = None
+    for base in [u.strip() for u in settings.OVERPASS_URL.split(",") if u.strip()]:
+        req = urllib.request.Request(f"{base}?" + urllib.parse.urlencode({"data": query}),
+                                     headers={"User-Agent": f"InternConnect/1.0 (+{settings.FRONTEND_URL})"})
+        try:
+            with urllib.request.urlopen(req, timeout=30) as r:
+                data = json.load(r)
+            break
+        except Exception as exc:  # busy or down: try the next server
+            logger.warning("overpass unavailable for built-up area: %s", exc)
+    if not data:
+        return None
+    polys = []
+    for el in data.get("elements", []):
+        pts = [(p["lon"], p["lat"]) for p in el.get("geometry") or []]
+        if len(pts) >= 4 and pts[0] == pts[-1]:
+            polys.append(json.dumps({"type": "Polygon", "coordinates": [pts]}))
+    if not polys:
+        return None
+    # Merge blocks closer than ~120 m, keep the piece at (or nearest to) the place, smooth the edge.
+    with connection.cursor() as cur:
+        cur.execute(
+            "WITH u AS (SELECT ST_Union(ST_Buffer(ST_MakeValid(ST_SetSRID(ST_GeomFromGeoJSON(x), 4326))::geography, 60)::geometry) g "
+            "  FROM unnest(%s::text[]) x), "
+            "parts AS (SELECT (ST_Dump(g)).geom p FROM u), "
+            "pick AS (SELECT p FROM parts ORDER BY ST_Distance(p, ST_SetSRID(ST_MakePoint(%s, %s), 4326)) LIMIT 1), "
+            "shape AS (SELECT ST_SimplifyPreserveTopology(ST_Buffer(p::geography, -30)::geometry, 0.00015) s FROM pick) "
+            "SELECT ST_AsGeoJSON(s, 6), ST_XMin(s), ST_YMin(s), ST_XMax(s), ST_YMax(s), "
+            "ST_Distance(s::geography, ST_SetSRID(ST_MakePoint(%s, %s), 4326)::geography) FROM shape",
+            [polys, lng, lat, lng, lat])
+        row = cur.fetchone()
+    if not row or not row[0] or row[5] is None or row[5] > 1500:  # nothing built-up near the place itself
+        return None
+    geo, w, s, e, n, _dist = row
+    return {"name": name, "label": f"{name} (built-up area)", "type": "built-up area", "level": _KIND_LEVEL[kind],
+            "bbox": [round(w, 5), round(s, 5), round(e, 5), round(n, 5)], "geometry": json.loads(geo), "builtup": True,
+            "source": "OpenStreetMap land use: the built-up area, not an official border"}
+
+
 @api_view(["GET"])
 @permission_classes([AllowAny])
 @throttle_classes([GeoThrottle])
@@ -442,7 +517,8 @@ def boundary(request):
     around the point; if that is missing or is a different place (a neighbouring suburb, the whole
     tehsil), the named place itself near the point. Only an area of the searched level counts: a
     city gets the city's border, never its district's. ``result`` is null when OpenStreetMap has no
-    such border; ``approx_km`` then says how big an approximate circle the map should draw.
+    such border. Then, for a city, town, village or locality, its built-up area (OpenStreetMap land
+    use, merged and outlined; marked ``builtup``). ``approx_km`` is kept for old clients.
     """
     lat, lng = _coord(request.query_params.get("at"), "at")
     kind = (request.query_params.get("kind") or "city").lower()
@@ -488,12 +564,22 @@ def boundary(request):
         # approximate circle instead.
         return None
 
+    imported = _admin_area(kind, name, lat, lng)
+    if imported:
+        return Response({"result": imported, "approx_km": None})
     if kind in ("city", "town") and name:
         local = _city_outline(name, lat, lng)
         if local:
             return Response({"result": local, "approx_km": None})
     key = "v2|" + reverse_url + "|" + _norm(name) + "|" + osm  # v2: level-checked (older entries could be a district)
-    result = _cached(key, 60 * 60 * 24 * 30, run)
+    try:
+        result = _cached(key, 60 * 60 * 24 * 30, run)
+    except GeoUnavailable:
+        result = None
+    if not result and kind in BUILTUP_RADIUS_M:
+        # No border mapped: outline the place's built-up area instead of drawing a circle.
+        result = _cached(f"builtup|{kind}|{lat:.4f},{lng:.4f}|{_norm(name)}", 60 * 60 * 24 * 30,
+                         lambda: _builtup_area(kind, name or "This place", lat, lng))
     return Response({"result": result, "approx_km": None if result else APPROX_AREA_KM[kind]})
 
 

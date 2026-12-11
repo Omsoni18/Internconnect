@@ -112,6 +112,13 @@ class AdminAreaTests(BaseTestCase):
         r = self.client.get(self.url("/companies/map/"), {"duration": "1"}).json()
         self.assertEqual(r["results"], [])
 
+    def test_searched_district_uses_the_imported_border(self):
+        with self.settings(), __import__("unittest.mock").mock.patch("urllib.request.urlopen") as m:
+            r = self.client.get(self.url("/geo/boundary/"), {"at": "19.11,72.85", "kind": "district", "name": "Mumbai Suburban"})
+        res = r.json()["result"]
+        self.assertEqual((res["name"], res["admin_area"]), ("Mumbai Suburban", self.district.id))
+        m.assert_not_called()
+
     def test_coverage(self):
         c = self.client.get(self.url("/geo/areas/coverage/")).json()
         self.assertEqual(c["counts"], {"state": 1, "district": 1, "subdistrict": 1, "municipality": 0, "ward": 0})

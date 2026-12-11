@@ -312,11 +312,11 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
       // Outline of the searched city / town / village, under everything else we draw.
       m.addSource("area", { type: "geojson", data: areaData.current,
         attribution: '<a href="https://github.com/datameet/Municipal_Spatial_Data" target="_blank" rel="noopener">City limits: DataMeet (CC BY 4.0)</a>' });
-      // Like a printed map: a red dotted line, no fill. An approximate area is fainter.
-      m.addLayer({ id: "area-fill", type: "fill", source: "area", paint: { "fill-color": "#e5383b", "fill-opacity": ["case", ["==", ["get", "approx"], 1], 0.03, 0] } });
+      // The searched place's area: a red dashed outline over a light red tint.
+      m.addLayer({ id: "area-fill", type: "fill", source: "area", paint: { "fill-color": "#e5383b", "fill-opacity": ["case", ["==", ["get", "approx"], 1], 0.03, 0.07] } });
       m.addLayer({ id: "area-line", type: "line", source: "area", layout: { "line-join": "round", "line-cap": "round" },
         paint: { "line-color": "#d93025", "line-opacity": ["case", ["==", ["get", "approx"], 1], 0.55, 0.95],
-          "line-width": ["interpolate", ["linear"], ["zoom"], 6, 2, 12, 3, 16, 4], "line-dasharray": [0.1, 2] } });
+          "line-width": ["interpolate", ["linear"], ["zoom"], 6, 1.8, 12, 2.6, 16, 3.2], "line-dasharray": [3, 2] } });
     }
     if (!m.getSource("heat")) {
       // Opportunity heatmap: brighter where more internships and jobs are open.

@@ -864,7 +864,8 @@ export default function MapPage() {
     if (!k) return;  // a street, shop or building: just the pin
     api<{ result: { geometry: any; bbox: [number, number, number, number]; source?: string } | null; approx_km: number | null }>("/geo/boundary/", { params: { at: `${at.lat},${at.lng}`, kind: k, name: label, ...(osm ? { osm } : {}) } })
       .then((r) => setArea((cur) => (cur && cur.at.lat === at.lat && cur.at.lng === at.lng
-        ? (r.result ? { ...cur, outline: r.result.geometry, bbox: r.result.bbox, source: r.result.source } : { ...cur, approxKm: r.approx_km })
+        // No circles: a real border, else the built-up area (server), else just the pin.
+        ? (r.result ? { ...cur, outline: r.result.geometry, bbox: r.result.bbox, source: r.result.source } : cur)
         : cur)))
       .catch(() => { /* the pin alone is fine */ });
   };
