@@ -7,7 +7,7 @@ from applications import api as applications
 from companies import api as companies
 from companies import along_route, contributions
 from companies import reviews as company_reviews
-from core import areas, geo, places
+from core import areas, geo, places, village_tiles
 from internships import api as internships
 from interviews import api as interviews
 from notifications import api as notifications
@@ -118,6 +118,8 @@ urlpatterns = [
     path("geo/areas/", areas.area_shapes),
     path("geo/areas/coverage/", areas.area_coverage),
     path("geo/areas/<int:pk>/", areas.area_detail),
+    path("geo/tiles/villages/", village_tiles.village_tiles_info),
+    path("geo/tiles/villages/<int:z>/<int:x>/<int:y>.pbf", village_tiles.village_tile),
     path("geo/along-route/", along_route.along_route),
     path("geo/places/", places.search),
     path("geo/places/<int:pk>/", places.detail),

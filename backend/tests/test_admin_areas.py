@@ -112,7 +112,45 @@ class AdminAreaTests(BaseTestCase):
         r = self.client.get(self.url("/companies/map/"), {"duration": "1"}).json()
         self.assertEqual(r["results"], [])
 
+    def test_searched_district_uses_the_imported_border(self):
+        with self.settings(), __import__("unittest.mock").mock.patch("urllib.request.urlopen") as m:
+            r = self.client.get(self.url("/geo/boundary/"), {"at": "19.11,72.85", "kind": "district", "name": "Mumbai Suburban"})
+        res = r.json()["result"]
+        self.assertEqual((res["name"], res["admin_area"]), ("Mumbai Suburban", self.district.id))
+        m.assert_not_called()
+
     def test_coverage(self):
         c = self.client.get(self.url("/geo/areas/coverage/")).json()
         self.assertEqual(c["counts"], {"state": 1, "district": 1, "subdistrict": 1, "municipality": 0, "ward": 0})
         self.assertEqual(c["detail_states"], ["Maharashtra"])
+
+
+class OfficialBordersTests(BaseTestCase):
+    """Survey of India states/districts/sub-districts replace OpenStreetMap's; OSM city limits stay
+    and link to the official district by position."""
+
+    def write(self, payload):
+        with tempfile.NamedTemporaryFile(suffix=".json.gz", delete=False) as fh:
+            path = fh.name
+        with gzip.open(path, "wt", encoding="utf-8") as fh:
+            json.dump(payload, fh)
+        return path
+
+    def test_official_levels_win_and_parents_link_across_sources(self):
+        city = area("relation:9", "municipality", "Mumbai", (72.8, 19.0, 72.95, 19.25), {"district": "relation:2"})
+        osm = self.write({**PAYLOAD, "areas": [STATE, DISTRICT, TALUKA, city]})
+        soi_state = area("soi:state:27", "state", "Maharashtra", (72.0, 15.6, 80.9, 22.0), source="Survey of India", lgd="27")
+        soi_district = area("soi:district:519", "district", "Mumbai Suburban", (72.7, 18.95, 73.05, 19.3), source="Survey of India")
+        soi = self.write({"version": "2026-12-11", "levels": ["district", "state", "subdistrict"],
+                          "areas": [soi_state, soi_district]})
+        out = StringIO()
+        call_command("import_admin_areas", "--file", osm, "--file", soi, stdout=out)
+        self.assertEqual(set(AdminArea.objects.values_list("key", flat=True)), {"soi:state:27", "soi:district:519", "relation:9"})
+        mumbai = AdminArea.objects.get(key="relation:9")
+        self.assertEqual((mumbai.parent.key, mumbai.district.key, mumbai.state.key), ("soi:district:519",) * 2 + ("soi:state:27",))
+        self.assertEqual(AdminArea.objects.get(key="soi:district:519").parent.key, "soi:state:27")
+        self.assertEqual(AdminArea.objects.get(key="soi:state:27").source, "Survey of India")
+        # Same two files: nothing to do.
+        out = StringIO()
+        call_command("import_admin_areas", "--file", osm, "--file", soi, stdout=out)
+        self.assertIn("up to date", out.getvalue())

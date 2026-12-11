@@ -1,7 +1,7 @@
 import PlaceField from "../../components/PlaceField";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { AMENITY_STYLE, ExploreMap, adminLevelsAt, savedMapView, type Amenity, type ContextAction, type SearchArea } from "../../components/MapView";
+import { AMENITY_STYLE, ExploreMap, adminLevelsAt, savedMapView, type Amenity, type ContextAction, type SearchArea, type VillageTiles } from "../../components/MapView";
 import { fmtCoords } from "../../lib/measure";
 import { describeSmartQuery, looksLikeSmartQuery, parseSmartQuery, smartQueryParams, type SmartQuery } from "../../lib/smartSearch";
 import { addRecent, clearRecent, loadRecent, type RecentSearch } from "../../lib/recent";
@@ -146,7 +146,8 @@ function LayersPanel({ layers, setLayers, onClose, border, admin }: { layers: La
           <input className="form-check-input" type="checkbox" role="switch" id="lyr-admin" checked={admin.on} onChange={(e) => admin.set(e.target.checked)} />
           <label className="form-check-label fw-semibold" htmlFor="lyr-admin">States, districts &amp; talukas</label>
         </div>
-        <div className="small text-muted">Borders and names; tap an area to see its companies and openings. More detail as you zoom in: states, then districts, talukas, city limits and wards where they're mapped. Talukas and city limits: Gujarat first. From OpenStreetMap.</div>
+        <div className="small text-muted">Borders and names; tap an area to see its companies and openings. More detail as you zoom in: states, then districts, talukas, city limits and wards where they're mapped. Villages from zoom 11 where the Survey of India has published them.
+          States, districts, sub-districts and villages: official borders, © Survey of India. City limits and wards: OpenStreetMap, Gujarat first.</div>
       </div>
       {border && (
         <div className="map-layer-item">
@@ -759,6 +760,7 @@ export default function MapPage() {
   const [route, setRoute] = useState<Route | null>(null);
   const [searched, setSearched] = useState<MapPlace | null>(null);
   const [area, setArea] = useState<SearchArea | null>(null);
+  const { data: villageTiles } = useApi<VillageTiles>("/geo/tiles/villages/");
   const [showBorder, setShowBorder] = useState(true);
   // Administrative borders: fetched by zoom level and view, kept while the page is open.
   const [adminOn, setAdminOn] = useState(true);
@@ -859,12 +861,13 @@ export default function MapPage() {
     suburb: "locality", neighbourhood: "locality", quarter: "locality", district: "district", county: "district", state_district: "district", state: "state" };
   const showArea = (label: string, at: LatLng, kind: string, pin = true, osm = "") => {
     const k = AREA_KINDS[kind];
-    setArea({ label, at, outline: null, bbox: null, pin, approxKm: null });
+    setArea({ label, at, outline: null, bbox: null, pin, approxKm: null, village: k === "village" || k === "locality" });
     setShowBorder(true);
     if (!k) return;  // a street, shop or building: just the pin
     api<{ result: { geometry: any; bbox: [number, number, number, number]; source?: string } | null; approx_km: number | null }>("/geo/boundary/", { params: { at: `${at.lat},${at.lng}`, kind: k, name: label, ...(osm ? { osm } : {}) } })
       .then((r) => setArea((cur) => (cur && cur.at.lat === at.lat && cur.at.lng === at.lng
-        ? (r.result ? { ...cur, outline: r.result.geometry, bbox: r.result.bbox, source: r.result.source } : { ...cur, approxKm: r.approx_km })
+        // No circles: a real border, else the built-up area (server), else just the pin.
+        ? (r.result ? { ...cur, outline: r.result.geometry, bbox: r.result.bbox, source: r.result.source } : cur)
         : cur)))
       .catch(() => { /* the pin alone is fine */ });
   };
@@ -1228,6 +1231,7 @@ export default function MapPage() {
           terrain={layers.terrain} terrainShade={layers.terrainShade} measuring={measuring} onMeasuringChange={setMeasuring}
           onContext={onContext} initialView={initialView} rememberView startAt={startAt}
           admin={admin} adminOn={adminOn} selectedArea={areaSel?.id ?? (params.area ? Number(params.area) : null)} onAreaClick={(id) => pickArea(id)} fitBox={fitBox}
+          villages={adminOn && villageTiles?.available ? villageTiles : null}
           onSelect={(s) => select(s)} onViewport={onViewport}
           fitKey={`${params.q}|${params.category}|${params.hiring}|${params.kind}|${params.internship_type}|${params.duration}|${params.area}|${!!data}|${origin ? `${origin.at.lat},${origin.at.lng}` : ""}|${radius}|${resetN}`}
         />

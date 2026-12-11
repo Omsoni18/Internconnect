@@ -142,7 +142,7 @@ class BoundaryTests(BaseTestCase):
             r = self.get(at="22.3,73.1", kind="village")
         self.assertIsNone(r.json()["result"])
         self.assertEqual(r.json()["approx_km"], 1.5)  # the map draws an approximate circle instead
-        self.assertIn("zoom=14", m.call_args[0][0].full_url)
+        self.assertIn("zoom=14", m.call_args_list[0][0][0].full_url)
 
     def test_wrong_area_falls_back_to_the_named_place(self):
         # Reverse lookup lands on the neighbouring suburb; the search by name finds the right border.
@@ -213,7 +213,9 @@ class BoundaryTests(BaseTestCase):
         self.assertEqual(self.get(at="51.5,-0.12", kind="city").status_code, 400)  # outside India
         self.assertEqual(self.get(at="22.3,73.1", kind="planet").status_code, 400)
         with mock.patch("urllib.request.urlopen", side_effect=TimeoutError("slow")):
-            self.assertEqual(self.get(at="22.3,73.1", kind="town").status_code, 503)
+            r = self.get(at="22.3,73.1", kind="town")
+        # Map services down: no outline (the pin still shows), not an error.
+        self.assertEqual((r.status_code, r.json()["result"]), (200, None))
 
 
 def _osrm_route(distance, duration, roads):
@@ -388,3 +390,42 @@ class PincodeSearchTests(BaseTestCase):
         url = m.call_args[0][0].full_url
         self.assertIn("postalcode=390007", url)
         self.assertIn("countrycodes=in", url)
+
+
+class BuiltUpAreaTests(BaseTestCase):
+    """No border in OpenStreetMap: the village's built-up area is outlined (no circle)."""
+
+    def setUp(self):
+        super().setUp()
+        from django.core.cache import cache
+        cache.clear()
+        patcher = mock.patch("core.geo._city_outlines", return_value=[])
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    @staticmethod
+    def block(w, s, e, n):
+        return {"type": "way", "geometry": [{"lon": w, "lat": s}, {"lon": e, "lat": s}, {"lon": e, "lat": n},
+                                            {"lon": w, "lat": n}, {"lon": w, "lat": s}]}
+
+    def test_village_without_border_gets_its_built_up_area(self):
+        overpass = {"elements": [self.block(73.000, 22.000, 73.004, 22.004),   # the village core
+                                 self.block(73.0045, 22.000, 73.008, 22.004),  # next block, 50 m away: merged
+                                 self.block(73.030, 22.030, 73.032, 22.032)]}  # another hamlet 4 km off
+        replies = [io.BytesIO(json.dumps(x).encode()) for x in ({"error": "Unable to geocode"}, [], overpass)]
+        with mock.patch("urllib.request.urlopen", side_effect=replies) as m:
+            r = self.client.get(self.url("/geo/boundary/"), {"at": "22.002,73.002", "kind": "village", "name": "Bajwa"})
+        res = r.json()["result"]
+        self.assertTrue(res["builtup"])
+        self.assertEqual(res["label"], "Bajwa (built-up area)")
+        self.assertEqual(res["geometry"]["type"], "Polygon")
+        w, s, e, n = res["bbox"]
+        self.assertTrue(72.999 < w < 73.001 and 73.007 < e < 73.009, res["bbox"])  # both blocks, not the far hamlet
+        self.assertIn("interpreter?data=", m.call_args_list[2][0][0].full_url)
+        self.assertIsNone(r.json()["approx_km"])
+
+    def test_nothing_built_up_nearby_means_no_outline(self):
+        replies = [io.BytesIO(json.dumps(x).encode()) for x in ({"error": "x"}, [], {"elements": []})]
+        with mock.patch("urllib.request.urlopen", side_effect=replies):
+            r = self.client.get(self.url("/geo/boundary/"), {"at": "22.002,73.002", "kind": "village", "name": "Bajwa"})
+        self.assertIsNone(r.json()["result"])

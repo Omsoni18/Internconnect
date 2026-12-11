@@ -4,7 +4,8 @@ GET /geo/areas/?level=district&bbox=w,s,e,n   GeoJSON outlines of one or more le
 GET /geo/areas/<id>/                          one area: type, parents, size, sub-areas, opportunities
 GET /geo/areas/coverage/                      which levels exist, and for which states
 
-Borders come from OpenStreetMap (ODbL) and DataMeet municipal data (CC BY 4.0), imported by
+States, districts and sub-districts come from the Survey of India (official), city limits and
+wards from OpenStreetMap (ODbL) and DataMeet municipal data (CC BY 4.0), imported by
 ``import_admin_areas``; each area carries its source, licence, verification and dataset version.
 Nothing is generated: where a level has no data the API says so (``coverage``).
 """

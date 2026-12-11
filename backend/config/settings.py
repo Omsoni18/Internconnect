@@ -287,6 +287,9 @@ GEOCODER_URL = env("GEOCODER_URL", default="https://photon.komoot.io/api/")
 REVERSE_GEOCODER_URL = env("REVERSE_GEOCODER_URL", default="https://photon.komoot.io/reverse")
 # Area outlines (city / town / village boundaries) from OpenStreetMap Nominatim; cached for 30 days.
 BOUNDARY_URL = env("BOUNDARY_URL", default="https://nominatim.openstreetmap.org")
+# Village borders (Survey of India) as one PMTiles file, read with HTTP range requests; built by the
+# "Survey of India borders" GitHub Action. Empty turns the village layer off.
+VILLAGE_TILES_URL = env("VILLAGE_TILES_URL", default="https://github.com/Omsoni18/Internconnect/releases/download/soi-villages/villages.pmtiles")
 # "lat,lng" that search results lean toward when the user hasn't shared a location (Gujarat).
 GEOCODER_BIAS = env("GEOCODER_BIAS", default="22.6,72.6")
 # Optional: server-side Google Maps Platform key with only the Routes API enabled. Turns on
