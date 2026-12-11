@@ -188,11 +188,27 @@ export const AMENITY_STYLE: Record<string, { color: string; icon: string; label:
 
 /** A searched place: a pin, plus its outline when OpenStreetMap has one (city / town / village boundary),
  * or an approximate circle of approxKm when it only has a point. */
-export type SearchArea = { at: LatLng; label: string; outline: any | null; bbox: [number, number, number, number] | null; pin: boolean; approxKm?: number | null; source?: string };
+export type SearchArea = { at: LatLng; label: string; outline: any | null; bbox: [number, number, number, number] | null; pin: boolean; approxKm?: number | null; source?: string;
+  /** a village or locality: outline it with the official village border under the pin, when there is one */
+  village?: boolean };
+
+/** Village borders as vector tiles (Survey of India), from /geo/tiles/villages/. */
+export type VillageTiles = { available: boolean; tiles?: string; minzoom?: number; maxzoom?: number; attribution?: string };
+const VILLAGE_MIN = 11;   // villages are drawn from this zoom
+const VILLAGE_CAT: Record<string, string> = { rural: "Village", urban: "Urban area", "partly urban": "Village (partly urban)" };
+
+function villageCardHtml(p: Record<string, any>) {
+  const parts = [p.sd && `${esc(p.sd)} sub-district`, p.d && `${esc(p.d)} district`, p.s && esc(p.s)].filter(Boolean).join(" · ");
+  return `<div class="village-card"><div class="vc-kind">${esc(VILLAGE_CAT[p.c] || "Village")}</div>
+    <div class="vc-name">${esc(p.n || (p.c === "urban" ? "Urban area" : "Unnamed village"))}</div>
+    ${parts ? `<div class="vc-parts">${parts}</div>` : ""}
+    ${p.lgd ? `<div class="vc-lgd">LGD code ${esc(String(p.lgd))}</div>` : ""}
+    <div class="vc-src">Official border · © Survey of India</div></div>`;
+}
 
 export function ExploreMap({ companies, places, selection, onSelect, me, fitKey, route, styleKey, tilt, onViewport, circle, focus, area, streetView = false, onStreetViewDone, follow = null, amenities = [], onAmenity, heatmap = false,
   heatOpacity = 0.75, terrain = false, terrainShade = 0.5, measuring = false, onMeasuringChange, onContext, initialView = null, rememberView = false, startAt = null,
-  admin = null, adminOn = true, selectedArea = null, onAreaClick, fitBox = null }: {
+  admin = null, adminOn = true, selectedArea = null, onAreaClick, fitBox = null, villages = null }: {
   companies: MapCompany[];
   places: MapPlace[];
   selection: Selection;
@@ -243,6 +259,8 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
   onAreaClick?: (id: number) => void;
   /** zoom to this box (an area picked from a list); n changes to repeat */
   fitBox?: { box: [number, number, number, number]; n: number } | null;
+  /** village borders (vector tiles); null hides them */
+  villages?: VillageTiles | null;
 }) {
   const [status, setStatus] = useState<"loading" | "slow" | "ready" | "failed">("loading");
   const el = useRef<HTMLDivElement>(null);
@@ -260,6 +278,9 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
   const adminLive = useRef({ on: adminOn, onAreaClick, hover: null as number | null, selected: selectedArea });
   adminLive.current = { ...adminLive.current, on: adminOn, onAreaClick };
   const adminData = useRef<any>({ type: "FeatureCollection", features: [] });
+  const villagesRef = useRef<VillageTiles | null>(villages);
+  villagesRef.current = villages?.available && villages.tiles ? villages : null;
+  const village = useRef({ hover: null as number | null, selected: null as number | null, popup: null as maplibregl.Popup | null, foundFor: "" });
   const byId = useRef(new Map<string, MapCompany | MapPlace>());
   byId.current = new Map<string, MapCompany | MapPlace>([...companies.map((c) => [`company:${c.id}`, c] as const), ...places.map((p) => [`place:${p.id}`, p] as const)]);
   const hover = useRef<maplibregl.Popup | null>(null);
@@ -273,6 +294,47 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
   const [center, setCenter] = useState<LatLng>(INDIA_CENTER);
   const svPopup = useRef<maplibregl.Popup | null>(null);
 
+  const setVillageState = (m: MLMap, id: number | null, state: Record<string, boolean>) => {
+    if (id != null && m.getSource("villages")) m.setFeatureState({ source: "villages", sourceLayer: "villages", id }, state);
+  };
+  const addVillageLayers = (m: MLMap) => {
+    const v = villagesRef.current;
+    if (!v || m.getSource("villages")) return;
+    const before = m.getLayer("admin-fill") ? "admin-fill" : undefined;
+    m.addSource("villages", { type: "vector", tiles: [v.tiles!], minzoom: v.minzoom ?? 10, maxzoom: v.maxzoom ?? 13,
+      attribution: "Borders: © Survey of India · © OpenStreetMap contributors" });
+    // Invisible fill to catch the pointer; tinted on hover, red when it's the searched / picked village.
+    m.addLayer({ id: "village-fill", type: "fill", source: "villages", "source-layer": "villages", minzoom: VILLAGE_MIN,
+      paint: { "fill-color": ["case", ["boolean", ["feature-state", "selected"], false], "#e5383b", "#5f6b7a"],
+        "fill-opacity": ["case", ["boolean", ["feature-state", "selected"], false], 0.07, ["boolean", ["feature-state", "hover"], false], 0.06, 0] } }, before);
+    m.addLayer({ id: "village-line", type: "line", source: "villages", "source-layer": "villages", minzoom: VILLAGE_MIN,
+      layout: { "line-join": "round" },
+      paint: { "line-color": "#9a8b78", "line-opacity": ["interpolate", ["linear"], ["zoom"], VILLAGE_MIN, 0.45, 14, 0.8],
+        "line-width": ["interpolate", ["linear"], ["zoom"], VILLAGE_MIN, 0.5, 16, 1.4] } }, before);
+    m.addLayer({ id: "village-line-selected", type: "line", source: "villages", "source-layer": "villages", minzoom: VILLAGE_MIN,
+      filter: ["==", ["id"], -1], layout: { "line-join": "round", "line-cap": "round" },
+      paint: { "line-color": "#d93025", "line-width": ["interpolate", ["linear"], ["zoom"], VILLAGE_MIN, 2, 16, 3.2], "line-dasharray": [3, 2] } }, before);
+    m.addLayer({ id: "village-label", type: "symbol", source: "villages", "source-layer": "villages", minzoom: 13, filter: ["has", "n"],
+      layout: { "text-field": ["get", "n"], "text-font": ADMIN_FONT, "text-size": ["interpolate", ["linear"], ["zoom"], 13, 10, 16, 12.5],
+        "text-max-width": 7, "text-padding": 4 },
+      paint: { "text-color": "#7d6e5c", "text-halo-color": "rgba(255,255,255,0.9)", "text-halo-width": 1.3 } }, before);
+    const sel = village.current.selected;
+    if (sel != null) { setVillageState(m, sel, { selected: true }); m.setFilter("village-line-selected", ["==", ["id"], sel]); }
+  };
+  const removeVillageLayers = (m: MLMap) => {
+    for (const id of ["village-label", "village-line-selected", "village-line", "village-fill"]) if (m.getLayer(id)) m.removeLayer(id);
+    if (m.getSource("villages")) m.removeSource("villages");
+    village.current.hover = null;
+  };
+  const selectVillage = (m: MLMap, id: number | null) => {
+    const prev = village.current.selected;
+    if (prev === id) return;
+    setVillageState(m, prev, { selected: false });
+    setVillageState(m, id, { selected: true });
+    if (m.getLayer("village-line-selected")) m.setFilter("village-line-selected", ["==", ["id"], id ?? -1]);
+    village.current.selected = id;
+  };
+
   const addLayers = (m: MLMap) => {
     if (!m.getSource("points")) {
       m.addSource("points", {
@@ -283,7 +345,8 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
       m.addLayer({ id: "points-hit", type: "circle", source: "points", paint: { "circle-radius": 1, "circle-opacity": 0 } });
     }
     if (!m.getSource("admin")) {
-      m.addSource("admin", { type: "geojson", data: adminData.current, promoteId: "id" });
+      m.addSource("admin", { type: "geojson", data: adminData.current, promoteId: "id",
+        attribution: "Borders: © Survey of India · © OpenStreetMap contributors" });
       // Invisible fill to catch the pointer; tinted on hover, orange when selected.
       m.addLayer({ id: "admin-fill", type: "fill", source: "admin",
         paint: { "fill-color": ["case", ["boolean", ["feature-state", "selected"], false], "#f08a24", "#5f6b7a"],
@@ -308,6 +371,7 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
           paint: { "text-color": lvl === "state" ? "#6b7280" : "#7c8490", "text-halo-color": "rgba(255,255,255,0.9)", "text-halo-width": 1.4 } });
       }
     }
+    addVillageLayers(m);
     if (!m.getSource("area")) {
       // Outline of the searched city / town / village, under everything else we draw.
       m.addSource("area", { type: "geojson", data: areaData.current,
@@ -447,12 +511,28 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
       if (id != null) m.setFeatureState({ source: "admin", id }, { hover: true });
       adminLive.current.hover = id;
     };
+    // Villages (finest level, from VILLAGE_MIN): used unless a city limit or ward is under the pointer.
+    const pickVillage = (pt: maplibregl.PointLike, areaHit: maplibregl.MapGeoJSONFeature | null) => {
+      if (!adminLive.current.on || !m.getLayer("village-fill") || m.getZoom() < VILLAGE_MIN) return null;
+      if (areaHit && ["municipality", "ward"].includes(areaHit.properties?.level)) return null;
+      return m.queryRenderedFeatures(pt, { layers: ["village-fill"] })[0] || null;
+    };
+    const setVillageHover = (id: number | null) => {
+      const prev = village.current.hover;
+      if (prev === id) return;
+      setVillageState(m, prev, { hover: false });
+      setVillageState(m, id, { hover: true });
+      village.current.hover = id;
+    };
     m.on("mousemove", (e) => {
-      if (!canHover() || live.current.measuring || live.current.streetView || live.current.following) { setHover(null); return; }
-      if (m.queryRenderedFeatures(e.point, { layers: ["amenities"] }).length) { setHover(null); return; }
-      setHover((pickArea(e.point)?.id as number) ?? null);
+      if (!canHover() || live.current.measuring || live.current.streetView || live.current.following) { setHover(null); setVillageHover(null); return; }
+      if (m.queryRenderedFeatures(e.point, { layers: ["amenities"] }).length) { setHover(null); setVillageHover(null); return; }
+      const hit = pickArea(e.point);
+      const v = pickVillage(e.point, hit);
+      setVillageHover(v?.id != null ? Number(v.id) : null);
+      setHover(v ? null : (hit?.id as number) ?? null);
     });
-    m.getCanvas().addEventListener("mouseleave", () => setHover(null));
+    m.getCanvas().addEventListener("mouseleave", () => { setHover(null); setVillageHover(null); });
     m.on("moveend", () => { const c = m.getCenter(); setCenter({ lat: c.lat, lng: c.lng }); });
     const showStreetView = (ll: maplibregl.LngLat) => {
       const u = streetViewUrls({ lat: ll.lat, lng: ll.lng });
@@ -474,6 +554,15 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
       if (!live.current.streetView) {
         if (live.current.following || m.queryRenderedFeatures(e.point, { layers: ["amenities"] }).length) return;
         const hit = pickArea(e.point);
+        const v = pickVillage(e.point, hit);
+        village.current.popup?.remove();
+        if (v && v.id != null) {
+          selectVillage(m, Number(v.id));
+          village.current.popup = new maplibregl.Popup({ closeButton: true, maxWidth: "270px", className: "village-popup" })
+            .setLngLat(e.lngLat).setHTML(villageCardHtml(v.properties || {})).addTo(m);
+          village.current.popup.on("close", () => { if (village.current.selected === Number(v.id)) selectVillage(m, null); });
+          return;
+        }
         if (hit && hit.id != null) adminLive.current.onAreaClick?.(Number(hit.id));
         return;
       }
@@ -551,8 +640,10 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
   useEffect(() => {
     const m = map.current;
     if (!m) return;
+    // The official village border already outlines this search: keep it, don't swap in the server's.
+    const villageShown = !!area?.village && village.current.foundFor === `${area.at.lat},${area.at.lng}`;
     const approx = area && !area.outline && area.approxKm ? circlePolygon(area.at, area.approxKm) : null;
-    areaData.current = { type: "FeatureCollection", features: area?.outline ? [{ type: "Feature", geometry: area.outline, properties: { approx: 0 } }]
+    areaData.current = { type: "FeatureCollection", features: villageShown ? [] : area?.outline ? [{ type: "Feature", geometry: area.outline, properties: { approx: 0 } }]
       : approx ? [{ ...approx, properties: { approx: 1 } }] : [] };
     (m.getSource("area") as GeoJSONSource | undefined)?.setData(areaData.current);
     areaMarker.current?.remove();
@@ -562,7 +653,7 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
       const pin = pinEl(`<div class="map-search-pin" role="img" aria-label="${esc(area.label)}"><i class="bi bi-geo-alt-fill"></i></div>`, "is-search");
       areaMarker.current = new maplibregl.Marker({ element: pin, anchor: "bottom" }).setLngLat([area.at.lng, area.at.lat]).addTo(m);
     }
-    let box = area.bbox;
+    let box = villageShown ? null : area.bbox;
     if (!box && approx) {
       const b = new maplibregl.LngLatBounds();
       (approx.geometry.coordinates[0] as [number, number][]).forEach((pt) => b.extend(pt));
@@ -573,6 +664,48 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
       m.fitBounds([[w, s_], [e, n]], { padding: isMobile() ? { top: 150, bottom: 110, left: 24, right: 24 } : 60, maxZoom: 15, duration: 700, bearing: 0 });
     }
   }, [area?.at.lat, area?.at.lng, area?.outline, area?.approxKm]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Village borders on / off (they arrive after the map is up).
+  useEffect(() => {
+    const m = map.current;
+    if (!m || !m.getSource("admin")) return;
+    if (villagesRef.current) addVillageLayers(m); else removeVillageLayers(m);
+  }, [villages?.tiles, villages?.available]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // A searched village: outline it with the official border under the pin (once the map has
+  // arrived there and the tiles are in), in place of the server's outline.
+  useEffect(() => {
+    const m = map.current;
+    if (!m) return;
+    if (village.current.selected != null) selectVillage(m, null);
+    village.current.foundFor = "";
+    if (!area?.village || !villagesRef.current) return;
+    const at = area.at;
+    let done = false;
+    const tryFind = () => {
+      if (done || m.getZoom() < VILLAGE_MIN || !m.getLayer("village-fill")) return;
+      const hit = m.queryRenderedFeatures(m.project([at.lng, at.lat]), { layers: ["village-fill"] })[0];
+      if (!hit || hit.id == null) return;
+      done = true;
+      village.current.foundFor = `${at.lat},${at.lng}`;
+      selectVillage(m, Number(hit.id));
+      areaData.current = { type: "FeatureCollection", features: [] };
+      (m.getSource("area") as GeoJSONSource | undefined)?.setData(areaData.current);
+      // Frame the whole village: its pieces can sit in several tiles.
+      const b = new maplibregl.LngLatBounds();
+      for (const f of m.querySourceFeatures("villages", { sourceLayer: "villages", filter: ["==", ["id"], hit.id] })) {
+        const g: any = f.geometry;
+        const rings = g.type === "Polygon" ? g.coordinates : g.type === "MultiPolygon" ? g.coordinates.flat() : [];
+        for (const ring of rings) for (const pt of ring) b.extend(pt as [number, number]);
+      }
+      if (!b.isEmpty()) m.fitBounds(b, { padding: isMobile() ? { top: 150, bottom: 110, left: 24, right: 24 } : 60, maxZoom: 15, duration: 600 });
+    };
+    // Far out: go close enough for village borders to show.
+    const nudge = window.setTimeout(() => { if (!done && m.getZoom() < VILLAGE_MIN && !m.isMoving()) m.easeTo({ center: [at.lng, at.lat], zoom: 13.5, duration: 700 }); }, 1500);
+    m.on("idle", tryFind);
+    const stop = window.setTimeout(() => m.off("idle", tryFind), 30000);
+    return () => { done = true; m.off("idle", tryFind); clearTimeout(stop); clearTimeout(nudge); };
+  }, [area?.at.lat, area?.at.lng, area?.village, villages?.tiles]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     circleData.current = { type: "FeatureCollection", features: circle ? [circlePolygon(circle.at, circle.km)] : [] };

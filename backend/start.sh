@@ -36,9 +36,14 @@ fi
   if [ -f data/osm/amenities.json.gz ]; then
     python manage.py import_amenities --file data/osm/amenities.json.gz 2>&1 | sed 's/^/[amenities] /'
   fi
-  # State, district, taluka, city and ward borders (same monthly job); a no-op when unchanged.
-  if [ -f data/osm/admin_areas.json.gz ]; then
-    python manage.py import_admin_areas --file data/osm/admin_areas.json.gz 2>&1 | sed 's/^/[borders] /'
+  # State, district, taluka, city and ward borders; a no-op when unchanged. The Survey of India's
+  # official states, districts and sub-districts (data/soi) take the place of OpenStreetMap's.
+  BORDER_FILES=""
+  for f in data/osm/admin_areas.json.gz data/soi/admin_areas.json.gz; do
+    [ -f "$f" ] && BORDER_FILES="$BORDER_FILES --file $f"
+  done
+  if [ -n "$BORDER_FILES" ]; then
+    python manage.py import_admin_areas $BORDER_FILES 2>&1 | sed 's/^/[borders] /'
   fi
 ) &
 echo "Background imports started (India places, then OpenStreetMap offices)"

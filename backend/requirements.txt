@@ -8,6 +8,7 @@ django-storages[s3]==1.14.6
 boto3==1.44.15
 google-auth==2.63.1
 requests==2.34.2
+pmtiles==3.8.1
 psycopg[binary]==3.3.9
 pillow==12.3.0
 python-magic==0.4.27

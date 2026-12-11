@@ -127,6 +127,14 @@ Status labels:
    - Map: separate line and label layers per level with zoom bands (states always; districts from z5.5, talukas z8, city limits z9.5, wards z12.5), hover tint and an orange selected outline via feature-state, an area panel with "Show companies here" and links to Internships / Jobs filtered to the area. The Layers panel switches borders off.
    - Not yet: nationwide talukas, village and locality borders (not loaded: too many for this stage), vector tiles (GeoJSON by viewport is enough at this size).
 
+9. **Official borders: Survey of India (stage 2):**
+   - Source: the Survey of India's free Administrative Boundary Data Base (https://surveyofindia.gov.in/pages/administrative-boundary-data-base-abdb-): states, districts and sub-districts for all of India (1:50,000, harmonised with the Registrar General's census boundaries, with LGD codes), and villages for every state it has published (27 states and UTs as of December 2026). Data © Survey of India; credited on the map, in the Layers panel and on every village card.
+   - Workflow "Survey of India borders" (monthly, or Actions → Run workflow): downloads the files (resuming when the government server cuts the connection), reprojects them with GDAL, and builds
+     - `backend/data/soi/admin_areas.json.gz` (states, districts, sub-districts) through a pull request. `import_admin_areas` loads it together with the OpenStreetMap file: the official levels replace OpenStreetMap's, OpenStreetMap still supplies city limits and wards, and every area's parents are worked out from the borders.
+     - `villages.pmtiles` (vector tiles, about 6 lakh villages and urban units), attached to the repository's `soi-villages` release. Villages are far too many for the free database, so `/geo/tiles/villages/{z}/{x}/{y}.pbf` reads single tiles out of that file with HTTP range requests (`VILLAGE_TILES_URL`).
+   - Map: village borders from zoom 11, names from zoom 13; a tap shows the village's name, type (rural / urban / partly urban), sub-district, district, state and LGD code. Searching a village outlines its official border (red dashed line) instead of a circle.
+   - Not covered by the Survey's free data: city limits and urban wards (the village files mark urban units but not municipal limits), and villages in the states the Survey hasn't published yet (Arunachal Pradesh, Assam, Himachal Pradesh, Jammu and Kashmir, Ladakh, Manipur, Meghalaya, Mizoram, Nagaland). Those keep the OpenStreetMap or built-up outlines.
+
 ### Still unavailable (no provider configured; never faked)
 - **Routing:** transit directions, live traffic, and avoiding tolls, highways or ferries.
 - **Map layers:** terrain and cycling/transit layers.
