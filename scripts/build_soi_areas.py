@@ -27,6 +27,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import zlib
 from pathlib import Path
 
 from shapely.geometry import mapping, shape
@@ -37,6 +38,10 @@ SOURCE = "Survey of India (Administrative Boundary Data Base)"
 LICENSE = "© Survey of India"
 PAN_INDIA = {"state_boundary": "state", "district_boundary": "district", "subdistrict_boundary": "subdistrict"}
 SMALL_WORDS = {"and", "of", "the"}
+# The Survey writes long vowels with these ASCII stand-ins (a legacy transliteration font):
+# 'Jalp>iguri', 'Dh<rw<d', 'Bengal#ru', 'M|rpur', 'Sr\\rangapatna', 'P@nch'. Plain letters read right.
+CHAR_FIX = str.maketrans({"<": "a", ">": "a", "#": "u", "@": "u", "|": "i", "\\": "i", "_": " "})
+NO_CODE = {"", "0", "9999", "99999", "999999"}
 
 
 def nice(name):
@@ -44,7 +49,9 @@ def nice(name):
     name = re.sub(r"\s+", " ", str(name or "")).strip()
     if not name or name.lower() in {"null", "none", "na", "n/a", "-"}:
         return ""
-    if name != name.upper():
+    upper = name == name.upper()
+    name = re.sub(r"\s+", " ", name.translate(CHAR_FIX)).strip()
+    if not upper:
         return name
     words = []
     for i, w in enumerate(name.split(" ")):
@@ -53,7 +60,7 @@ def nice(name):
         elif i and w.lower() in SMALL_WORDS:
             words.append(w.lower())
         else:
-            words.append("-".join(p[:1].upper() + p[1:].lower() for p in w.split("-")))
+            words.append(re.sub(r"[A-Za-z]+", lambda m: m[0][:1].upper() + m[0][1:].lower(), w))
     return " ".join(words)
 
 
@@ -61,7 +68,15 @@ def code(value):
     s = str(value or "").strip()
     if s.endswith(".0"):
         s = s[:-2]
-    return s.lstrip("0") if s.isdigit() else ""
+    s = s.lstrip("0") if s.isdigit() else ""
+    return "" if s in NO_CODE else s
+
+
+def area_key(level, lgd, *names):
+    """soi:<level>:<LGD code>, or a short stable hash of the names when there's no code (keys are <= 40)."""
+    if lgd:
+        return f"soi:{level}:{lgd}"
+    return f"soi:{level}:x{zlib.crc32('/'.join(names).lower().encode()):08x}"
 
 
 def to_geojsonseq(shp, tmp):
@@ -107,16 +122,16 @@ def build_admin(pan, tmp, version):
                 state_lgd.setdefault(state, s_lgd)
             if level == "state":
                 name, lgd = state, state_lgd.get(state, "")
-                key, parents = f"soi:state:{lgd or name.lower()}", {}
+                key, parents = area_key("state", lgd, name), {}
             elif level == "district":
                 name, lgd = nice(props.get("romanised") or props.get("district")), code(props.get("dist_lgd"))
-                key, parents = f"soi:district:{lgd or (state + '/' + name).lower()}", {"state": state}
+                key, parents = area_key("district", lgd, state, name), {"state": state}
             else:
                 name, lgd = nice(props.get("sub_dist")), code(props.get("subdis_lgd"))
                 district = nice(props.get("district"))
                 d_lgd = code(props.get("dist_lgd"))
-                key = f"soi:subdistrict:{lgd or (state + '/' + district + '/' + name).lower()}"
-                parents = {"state": state, "district": f"soi:district:{d_lgd or (state + '/' + district).lower()}"}
+                key = area_key("subdistrict", lgd, state, district, name)
+                parents = {"state": state, "district": area_key("district", d_lgd, state, district)}
             g = polygons(geom)
             if not name or g is None:
                 continue
@@ -133,7 +148,7 @@ def build_admin(pan, tmp, version):
         parents = dict(grp["parents"])
         if parents.get("state"):
             st = parents["state"]
-            parents["state"] = f"soi:state:{state_lgd.get(st) or st.lower()}"
+            parents["state"] = area_key("state", state_lgd.get(st, ""), st)
         rows.append({"key": key, "level": level, "name": grp["name"], "lgd": grp["lgd"],
                      "bbox": [round(v, 5) for v in geom.bounds], "parents": parents,
                      "geometry_json": json.dumps(mapping(geom), separators=(",", ":")),
@@ -189,11 +204,15 @@ def main(argv=None):
     village_files = [p for p in shps if p.stem.lower() not in PAN_INDIA]
     with tempfile.TemporaryDirectory() as tmp:
         rows, counts = build_admin(pan, tmp, args.version)
-        payload = {"version": args.version, "source": SOURCE, "license": LICENSE,
-                   "levels": sorted(counts), "counts": counts, "areas": rows}
+        # JSON lines: a header, then one area per line, so the server can import it without
+        # holding the whole file in memory (see import_admin_areas.read).
+        head = {"format": "lines", "version": args.version, "source": SOURCE, "license": LICENSE,
+                "levels": sorted(counts), "counts": counts}
         Path(args.out).parent.mkdir(parents=True, exist_ok=True)
         with gzip.open(args.out, "wt", encoding="utf-8") as fh:
-            json.dump(payload, fh, separators=(",", ":"))
+            fh.write(json.dumps(head, separators=(",", ":")) + "\n")
+            for row in rows:
+                fh.write(json.dumps(row, separators=(",", ":")) + "\n")
         print(f"Borders {counts} -> {args.out} ({Path(args.out).stat().st_size // 1024} KB)")
         if args.villages:
             stats, per_state, urban = build_villages(village_files, tmp, args.villages)
