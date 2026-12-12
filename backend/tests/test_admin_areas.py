@@ -179,3 +179,20 @@ class JsonLinesFileTests(BaseTestCase):
                 fh.write(json.dumps(r) + "\n")
         call_command("import_admin_areas", "--file", path, stdout=StringIO())
         self.assertEqual(AdminArea.objects.get(key="soi:state:24").name, "Gujarat")
+
+
+class CountryOutlineTests(BaseTestCase):
+    def test_india_is_its_states_merged(self):
+        from django.core.cache import cache
+        cache.delete("geo:india-outline:v1")
+        with tempfile.NamedTemporaryFile(suffix=".json.gz", delete=False) as fh:
+            path = fh.name
+        with gzip.open(path, "wt", encoding="utf-8") as fh:
+            json.dump({**PAYLOAD, "areas": [STATE, area("relation:9", "state", "Goa", (73.6, 14.9, 74.3, 15.8))]}, fh)
+        call_command("import_admin_areas", "--file", path, stdout=StringIO())
+        r = self.client.get(self.url("/geo/boundary/"), {"at": "20.5,78.9", "kind": "country", "name": "India"}).json()
+        self.assertEqual(r["result"]["name"], "India")
+        self.assertIn(r["result"]["geometry"]["type"], ("Polygon", "MultiPolygon"))
+        self.assertAlmostEqual(r["result"]["bbox"][0], 72.0)
+        r = self.client.get(self.url("/geo/boundary/"), {"at": "28,84", "kind": "country", "name": "Nepal"}).json()
+        self.assertIsNone(r["result"])

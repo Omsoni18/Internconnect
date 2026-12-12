@@ -436,6 +436,21 @@ def _contains(area, lat, lng, slack=0.02):
 _ADMIN_LEVEL_FOR_KIND = {"state": "state", "district": "district", "city": "municipality", "town": "municipality"}
 
 
+def _india_outline():
+    """India's outline: the imported states merged (official borders), simplified; cached a day."""
+    hit = cache.get("geo:india-outline:v1")
+    if hit is not None:
+        return hit or None
+    with connection.cursor() as cur:
+        cur.execute("SELECT ST_AsGeoJSON(ST_SimplifyPreserveTopology(ST_Union(ST_Buffer(geom, 0.002)), 0.02), 4), "
+                    "MIN(west), MIN(south), MAX(east), MAX(north) FROM core_adminarea WHERE level = 'state'")
+        geo, w, s, e, n = cur.fetchone()
+    result = {"name": "India", "label": "India", "type": "Country", "level": "country", "bbox": [w, s, e, n],
+              "geometry": json.loads(geo), "source": "Survey of India (states merged)"} if geo else None
+    cache.set("geo:india-outline:v1", result or {}, 60 * 60 * 24)
+    return result
+
+
 def _admin_area(kind, name, lat, lng):
     """The imported border (states, districts, talukas, city limits; see import_admin_areas) of the
     searched kind whose name matches and that contains the point."""
@@ -522,6 +537,10 @@ def boundary(request):
     """
     lat, lng = _coord(request.query_params.get("at"), "at")
     kind = (request.query_params.get("kind") or "city").lower()
+    if kind == "country":
+        name = (request.query_params.get("name") or "").strip().lower()
+        result = _india_outline() if name in ("india", "bharat", "भारत") else None
+        return Response({"result": result, "approx_km": None})
     if kind not in BOUNDARY_ZOOM:
         raise ValidationError({"kind": f"Use one of: {', '.join(BOUNDARY_ZOOM)}."})
     name = (request.query_params.get("name") or "").strip()[:120]
