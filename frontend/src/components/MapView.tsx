@@ -916,9 +916,14 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
     const item = selection.kind === "company" ? companies.find((c) => c.id === selection.id) : places.find((p) => p.id === selection.id);
     if (!item) return;
     const m = map.current!;
+    // A searched city / town / state: its outline frames the view once it's in (like Google Maps,
+    // the whole place shows), so don't dive into street level here.
+    const isArea = !!area && Math.abs(area.at.lat - item.location.lat) < 1e-6 && Math.abs(area.at.lng - item.location.lng) < 1e-6
+      && (!!area.tiles || !!area.outline || area.pin === false);
+    if (isArea && area?.bbox) return;
     m.easeTo({
       center: [item.location.lng, item.location.lat],
-      zoom: Math.max(m.getZoom(), item.location.precise ? 15.5 : 11),
+      zoom: isArea ? Math.max(m.getZoom(), 10) : Math.max(m.getZoom(), item.location.precise ? 15.5 : 11),
       padding: isMobile() ? { top: 110, bottom: m.getContainer().clientHeight * 0.55, left: 0, right: 0 } : { top: 0, bottom: 0, left: 0, right: 0 },
       duration: 700,
     });
