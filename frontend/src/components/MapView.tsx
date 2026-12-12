@@ -549,6 +549,14 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
       }
       return null;
     };
+    // A name we draw ourselves: state / district / taluka / city-limit labels, village labels.
+    const pickNameLabel = (pt: maplibregl.Point) => {
+      if (!adminLive.current.on) return null;
+      const layers = (m.getStyle()?.layers || []).map((l) => l.id).filter((id) => id.startsWith("admin-label-") || id === "village-label");
+      if (!layers.length) return null;
+      const box: [maplibregl.PointLike, maplibregl.PointLike] = [[pt.x - 4, pt.y - 4], [pt.x + 4, pt.y + 4]];
+      return m.queryRenderedFeatures(box, { layers })[0] || null;
+    };
     // Villages (finest level, from VILLAGE_MIN): used unless a city limit or ward is under the pointer.
     const pickVillage = (pt: maplibregl.PointLike, areaHit: maplibregl.MapGeoJSONFeature | null) => {
       if (!adminLive.current.on || !m.getLayer("village-fill") || m.getZoom() < VILLAGE_MIN) return null;
@@ -565,13 +573,10 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
     m.on("mousemove", (e) => {
       if (!canHover() || live.current.measuring || live.current.streetView || live.current.following) { setHover(null); setVillageHover(null); m.getCanvas().style.cursor = ""; return; }
       if (m.queryRenderedFeatures(e.point, { layers: ["amenities"] }).length) { setHover(null); setVillageHover(null); return; }
-      const label = pickPlaceLabel(e.point);
-      const hit = pickArea(e.point);
-      const v = pickVillage(e.point, hit);
-      setVillageHover(v?.id != null ? Number(v.id) : null);
-      setHover(v ? null : (hit?.id as number) ?? null);
-      // A plain arrow over the map; the pointing hand over a state, district, city, village or place name.
-      m.getCanvas().style.cursor = label || v || hit ? "pointer" : "";
+      // Like Google Maps: areas aren't highlighted under the pointer; a name you can click (state,
+      // district, city, town, village...) turns the pointer into a hand.
+      const onName = !!pickPlaceLabel(e.point) || !!pickNameLabel(e.point);
+      m.getCanvas().style.cursor = onName ? "pointer" : "";
     });
     m.getCanvas().addEventListener("mouseleave", () => { setHover(null); setVillageHover(null); m.getCanvas().style.cursor = ""; });
     m.on("moveend", () => { const c = m.getCenter(); setCenter({ lat: c.lat, lng: c.lng }); });
@@ -594,6 +599,20 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
       }
       if (!live.current.streetView) {
         if (live.current.following || m.queryRenderedFeatures(e.point, { layers: ["amenities"] }).length) return;
+        // Our own border names (states, districts, talukas, villages): that area.
+        const named = pickNameLabel(e.point);
+        if (named?.layer.id === "village-label" && named.id != null) {
+          village.current.popup?.remove();
+          selectVillage(m, Number(named.id));
+          village.current.popup = new maplibregl.Popup({ closeButton: true, maxWidth: "270px", className: "village-popup" })
+            .setLngLat(e.lngLat).setHTML(villageCardHtml(named.properties || {})).addTo(m);
+          return;
+        }
+        if (named && named.id != null) {
+          village.current.popup?.remove();
+          adminLive.current.onAreaClick?.(Number(named.id));
+          return;
+        }
         const label = pickPlaceLabel(e.point);
         if (label) {
           village.current.popup?.remove();
