@@ -8,6 +8,7 @@ import { addRecent, clearRecent, loadRecent, type RecentSearch } from "../../lib
 import NavigationPanel, { type NavFix } from "../../components/NavigationPanel";
 import SaveMenu from "../../components/SaveMenu";
 import SuggestEdit from "../../components/SuggestEdit";
+import { placeInfo, type PlaceInfo } from "../../lib/placeInfo";
 import { addViewed } from "../../lib/recent";
 import { useToast } from "../../components/toast";
 import { ErrorState, LogoBox, Stars } from "../../components/ui";
@@ -213,14 +214,40 @@ type AreaDetail = AreaBrief & {
 const COVERAGE_LABEL: Record<string, string> = { subdistrict: "Taluka / tehsil", municipality: "City / municipal", ward: "Ward" };
 
 /** A clicked state, district, taluka, city limit or ward: facts from the database only. */
+/** A searched or tapped city / town / village / state, laid out like Google Maps' place card. */
+function SearchedPlacePanel({ p, kind, local, onClose, onRoute }: { p: MapPlace; kind: string; local: string; onClose: () => void; onRoute: () => void }) {
+  const info = usePlaceInfo(p.name, p.location, kind);
+  const sub = info?.description ? info.description.replace(/^./, (x) => x.toUpperCase()) : p.address || p.city_name;
+  return (
+    <div className="map-detail place-panel">
+      <PlaceHero info={info} />
+      <div className="d-flex align-items-start gap-2">
+        <div className="min-w-0 flex-grow-1">
+          <h2 className="h4 mb-0">{p.name}</h2>
+          {local && <div className="text-muted">{local}</div>}
+          {sub && <div className="small text-muted">{sub}</div>}
+        </div>
+        <button type="button" className="btn btn-ghost btn-icon" onClick={onClose} aria-label="Close"><i className="bi bi-x-lg" /></button>
+      </div>
+      <ActionBar target={p} onRoute={onRoute} />
+      <WeatherCard at={p.location} />
+      <QuickFacts info={info} />
+      <p className="small text-muted mb-0">Move or zoom the map to see verified companies and other offices around here.</p>
+    </div>
+  );
+}
+
 function AreaPanel({ a, onClose, onPick, onShow, showing }: {
   a: AreaDetail; onClose: () => void; onPick: (id: number) => void; onShow: () => void; showing: boolean;
 }) {
   const within = [a.district && a.district.id !== a.id ? a.district : null, a.state && a.state.id !== a.id ? a.state : null].filter(Boolean) as AreaBrief[];
   const kids = a.children.slice(0, 60);
   const missing = Object.entries(a.coverage).filter(([, ok]) => !ok).map(([lvl]) => COVERAGE_LABEL[lvl] || lvl);
+  const center = { lat: (a.bbox[1] + a.bbox[3]) / 2, lng: (a.bbox[0] + a.bbox[2]) / 2 };
+  const info = usePlaceInfo(a.name, center, a.level === "state" ? "state" : a.level === "district" ? "district" : a.level === "municipality" ? "city" : "");
   return (
     <div className="map-detail area-panel">
+      <PlaceHero info={info} />
       <div className="d-flex align-items-start gap-2">
         <div className="min-w-0 flex-grow-1">
           <span className="badge area-badge mb-1">{a.level_label}</span>
@@ -246,6 +273,7 @@ function AreaPanel({ a, onClose, onPick, onShow, showing }: {
         <Link className="btn btn-sm btn-outline-primary" to={`/internships?area=${a.id}`}>Internships here</Link>
         <Link className="btn btn-sm btn-outline-primary" to={`/jobs?area=${a.id}`}>Jobs here</Link>
       </div>
+      <QuickFacts info={info} />
       {kids.length > 0 && (
         <>
           <div className="small fw-semibold mb-1">{kids.length === a.children.length ? a.children.length : `${kids.length} of ${a.children.length}`} areas inside</div>
@@ -338,6 +366,39 @@ function PlaceRow({ p, origin, onClick }: { p: MapPlace; origin: Origin | null; 
 }
 
 // ------------------------------------------------------------------ panels
+
+/** Photo and quick facts about a place, from Wikipedia (like Google Maps' place card). */
+function usePlaceInfo(name: string, at: LatLng | null, kind = "") {
+  const [info, setInfo] = useState<PlaceInfo | null | undefined>(undefined);
+  const key = at ? `${name}|${at.lat.toFixed(3)},${at.lng.toFixed(3)}` : "";
+  useEffect(() => {
+    if (!at || !name) { setInfo(null); return; }
+    let live = true;
+    setInfo(undefined);
+    placeInfo(name, at, kind).then((i) => { if (live) setInfo(i); });
+    return () => { live = false; };
+  }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
+  return info;
+}
+
+function PlaceHero({ info }: { info: PlaceInfo | null | undefined }) {
+  if (info === undefined) return <div className="place-hero skeleton" aria-hidden="true" />;
+  if (!info?.image) return null;
+  return <a className="place-hero" href={info.url} target="_blank" rel="noopener noreferrer" style={{ backgroundImage: `url("${info.image}")` }}
+    aria-label={`Photo of ${info.title} on Wikipedia`} />;
+}
+
+function QuickFacts({ info }: { info: PlaceInfo | null | undefined }) {
+  if (info === undefined) return <div className="place-facts"><div className="ph-skel"><i /><i /><i /></div></div>;
+  if (!info) return null;
+  return (
+    <div className="place-facts">
+      <h3 className="h6 mb-1">Quick facts</h3>
+      <p className="small mb-1 clamp-3">{info.extract} <a href={info.url} target="_blank" rel="noopener noreferrer">More</a></p>
+      <div className="small text-muted">From Wikipedia (CC BY-SA)</div>
+    </div>
+  );
+}
 
 function ActionBar({ target, onRoute, share }: { target: Target; onRoute: () => void; share?: string }) {
   const toast = useToast();
@@ -783,6 +844,7 @@ export default function MapPage() {
   const [fix, setFix] = useState<NavFix | null>(null);
   const [route, setRoute] = useState<Route | null>(null);
   const [searched, setSearched] = useState<MapPlace | null>(null);
+  const [placeMeta, setPlaceMeta] = useState({ kind: "", local: "" });
   const [area, setArea] = useState<SearchArea | null>(null);
   const villageTiles = useVillageTiles();
   const [showBorder, setShowBorder] = useState(true);
@@ -900,9 +962,10 @@ export default function MapPage() {
   };
   // Pin the searched place at once; draw its outline when OpenStreetMap has one (villages often don't).
   const AREA_KINDS: Record<string, string> = { city: "city", town: "town", village: "village", hamlet: "village", locality: "locality",
-    suburb: "locality", neighbourhood: "locality", quarter: "locality", district: "district", county: "district", state_district: "district", state: "state" };
+    suburb: "locality", neighbourhood: "locality", quarter: "locality", district: "district", county: "district", state_district: "district", state: "state", country: "country" };
   const showArea = (label: string, at: LatLng, kind: string, pin = true, osm = "") => {
     const k = AREA_KINDS[kind];
+    setPlaceMeta({ kind: k || kind, local: "" });
     // Villages, localities and towns: the official (Survey of India) unit under the pin; cities: only
     // when OpenStreetMap / the city-limits data has no border for them.
     const tiles = k === "village" || k === "locality" ? "village" : k === "town" ? "town" : k === "city" ? "city" : undefined;
@@ -1094,12 +1157,15 @@ export default function MapPage() {
     update({ q: "", place: id, company: "" }, false);
   };
   // A place name tapped on the map: show it like a search result, with its area outlined.
-  const KIND_LABEL: Record<string, string> = { state: "State", city: "City", town: "Town", village: "Village", hamlet: "Village",
+  const KIND_LABEL: Record<string, string> = { country: "Country", state: "State", city: "City", town: "Town", village: "Village", hamlet: "Village",
     suburb: "Locality", quarter: "Locality", neighbourhood: "Locality" };
   const tapPlace = (p: MapPlaceLabel) => {
+    if (p.route) setTimeout(() => setRouting(true), 0);
     const id = `geo:${p.at.lat},${p.at.lng}`;
     setOrigin({ label: p.name, at: p.at });
     showArea(p.name, p.at, p.kind, false);
+    setPlaceMeta({ kind: p.kind, local: p.local || "" });
+    remember({ name: p.name, label: KIND_LABEL[p.kind] || "", lat: p.at.lat, lng: p.at.lng, type: p.kind, area: p.kind });
     setSearched({ id, name: p.name, kind: "search", category: KIND_LABEL[p.kind] || null, category_slug: null, city_name: KIND_LABEL[p.kind] || "",
       address: "", location: { lat: p.at.lat, lng: p.at.lng, precise: true } });
     update({ q: "", place: id, company: "" }, false);
@@ -1115,17 +1181,8 @@ export default function MapPage() {
   } else if (selCompany) {
     panel = <CompanyPanel c={selCompany} origin={origin} onClose={() => select(null)} onRoute={() => setRouting(true)} />;
   } else if (selPlace?.kind === "search") {
-    panel = (
-      <div className="map-detail">
-        <div className="d-flex align-items-start gap-2">
-          <div className="min-w-0 flex-grow-1"><h2 className="h5 mb-1">{selPlace.name}</h2><div className="small text-muted">{selPlace.address}</div></div>
-          <button type="button" className="btn btn-ghost btn-icon" onClick={() => { setSearched(null); select(null); clearOrigin(); }} aria-label="Close"><i className="bi bi-x-lg" /></button>
-        </div>
-        <ActionBar target={selPlace} onRoute={() => setRouting(true)} />
-        <WeatherCard at={selPlace.location} />
-        <p className="small text-muted mb-0">Move or zoom the map to see verified companies and other offices around here.</p>
-      </div>
-    );
+    panel = <SearchedPlacePanel p={selPlace} kind={placeMeta.kind} local={placeMeta.local}
+      onClose={() => { setSearched(null); select(null); clearOrigin(); }} onRoute={() => setRouting(true)} />;
   } else if (selPlace) {
     panel = <PlacePanel key={selPlace.id} base={selPlace} origin={origin} onClose={() => select(null)} onRoute={() => setRouting(true)} />;
   } else if (areaSel) {

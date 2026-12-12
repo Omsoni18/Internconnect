@@ -85,18 +85,24 @@ export function useQueryState() {
     if (obj[k] !== undefined) obj[k] = ([] as string[]).concat(obj[k], v);
     else obj[k] = v;
   });
+  // Applied to the latest parameters (not the ones this render saw), so two updates close
+  // together - e.g. a debounced search box and a click - never undo each other.
+  const setLatest = useRef(setSp);
+  setLatest.current = setSp;  // react-router's setter sees the parameters of the render it came from
   const update = useCallback(
     (patch: Record<string, any>, resetPage = true) => {
-      const next = new URLSearchParams(sp);
-      if (resetPage) next.delete("page");
-      for (const [k, v] of Object.entries(patch)) {
-        next.delete(k);
-        if (Array.isArray(v)) v.forEach((x) => next.append(k, x));
-        else if (v !== undefined && v !== null && v !== "") next.set(k, String(v));
-      }
-      setSp(next);
+      setLatest.current((prev) => {
+        const next = new URLSearchParams(prev);
+        if (resetPage) next.delete("page");
+        for (const [k, v] of Object.entries(patch)) {
+          next.delete(k);
+          if (Array.isArray(v)) v.forEach((x) => next.append(k, x));
+          else if (v !== undefined && v !== null && v !== "") next.set(k, String(v));
+        }
+        return next;
+      });
     },
-    [sp, setSp],
+    [],
   );
   return [obj, update, setSp] as const;
 }

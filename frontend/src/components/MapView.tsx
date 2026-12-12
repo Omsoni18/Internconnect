@@ -3,6 +3,7 @@ import maplibregl, { type GeoJSONSource, type Map as MLMap, type Marker } from "
 import "maplibre-gl/dist/maplibre-gl.css";
 import { useEffect, useRef, useState } from "react";
 import { mediaUrl } from "../lib/api";
+import { placeInfo } from "../lib/placeInfo";
 import { initials } from "../lib/format";
 import { fmtArea, fmtCoords, fmtLength, pathKm, polygonAreaKm2 } from "../lib/measure";
 import { INDIA_CENTER, TERRAIN_ATTRIBUTION, TERRAIN_TILES, streetViewUrls, styleFor, type LatLng, type MapCompany, type MapLocation, type MapPlace, type MapStyleKey, type Route, type Selection } from "../lib/maps";
@@ -198,8 +199,31 @@ export type SearchArea = { at: LatLng; label: string; outline: any | null; bbox:
   /** the server's outline is only the built-up area, not a border */
   builtup?: boolean };
 
+type HoverTarget = { name: string; at: LatLng; kind: string; local?: string; subtitle?: string; open: () => void; route?: () => void };
+
 /** A place name on the base map (city, town, village...) the user tapped. */
-export type MapPlaceLabel = { name: string; kind: string; at: LatLng };
+export type MapPlaceLabel = { name: string; kind: string; at: LatLng; local?: string; route?: boolean };
+
+const ADMIN_KIND: Record<string, string> = { state: "state", district: "district", subdistrict: "subdistrict", municipality: "city", ward: "locality" };
+
+/** Recolour one label of a symbol layer (the one under the pointer) blue, like Google Maps. */
+function highlightPaint(original: any, cond: any, color: string): any {
+  if (original == null) return ["case", cond, color, "#333333"];
+  if (Array.isArray(original)) {
+    const op = original[0];
+    const zoomInput = (i: any) => Array.isArray(i) && i[0] === "zoom";
+    // A zoom curve must stay on the outside: recolour each of its outputs instead.
+    if (typeof op === "string" && op.startsWith("interpolate") && zoomInput(original[2])) {
+      return original.map((v: any, i: number) => (i >= 4 && i % 2 === 0 ? ["case", cond, color, v] : v));
+    }
+    if (op === "step" && zoomInput(original[1])) {
+      return original.map((v: any, i: number) => (i >= 2 && i % 2 === 0 ? ["case", cond, color, v] : v));
+    }
+    return ["case", cond, color, original];
+  }
+  if (typeof original === "string") return ["case", cond, color, original];
+  return null;  // an old-style function: leave it
+}
 
 /** Village borders as vector tiles (Survey of India), from /geo/tiles/villages/. */
 export type VillageTiles = { available: boolean; tiles?: string; minzoom?: number; maxzoom?: number; attribution?: string };
@@ -292,6 +316,9 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
   const villagesRef = useRef<VillageTiles | null>(villages);
   villagesRef.current = villages?.available && villages.tiles ? villages : null;
   const village = useRef({ hover: null as number | null, selected: null as number | null, popup: null as maplibregl.Popup | null, foundFor: "" });
+  const labelFeature = useRef<maplibregl.MapGeoJSONFeature | null>(null);
+  const hoverLabel = useRef({ layer: "", original: null as any, key: "" });
+  const card = useRef({ popup: null as maplibregl.Popup | null, key: "", timer: 0, over: false });
   const byId = useRef(new Map<string, MapCompany | MapPlace>());
   byId.current = new Map<string, MapCompany | MapPlace>([...companies.map((c) => [`company:${c.id}`, c] as const), ...places.map((p) => [`place:${p.id}`, p] as const)]);
   const hover = useRef<maplibregl.Popup | null>(null);
@@ -532,7 +559,7 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
       adminLive.current.hover = id;
     };
     // A place name on the base map (OpenMapTiles "place" layer): tapping it shows that place and its area.
-    const LABEL_KIND: Record<string, string> = { state: "state", province: "state", city: "city", town: "town", village: "village",
+    const LABEL_KIND: Record<string, string> = { country: "country", state: "state", province: "state", city: "city", town: "town", village: "village",
       hamlet: "hamlet", isolated_dwelling: "hamlet", suburb: "suburb", quarter: "quarter", neighbourhood: "neighbourhood" };
     const pickPlaceLabel = (pt: maplibregl.Point): MapPlaceLabel | null => {
       if (!adminLive.current.onPlaceLabel) return null;
@@ -545,9 +572,59 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
         const name = p["name:en"] || p.name_en || p["name:latin"] || p.name;
         if (!kind || !name || f.geometry.type !== "Point") continue;
         const [lng, lat] = (f.geometry as any).coordinates;
-        return { name, kind, at: { lat, lng } };
+        const local = [p["name:gu"], p["name:hi"], p.name].find((n) => n && n !== name);
+        labelFeature.current = f;
+        return { name, kind, at: { lat, lng }, local };
       }
       return null;
+    };
+    // Blue name under the pointer, and after a moment a card about the place (photo, what it is).
+    const setLabelHover = (f: maplibregl.MapGeoJSONFeature | null, target: HoverTarget | null) => {
+      const h = hoverLabel.current;
+      const key = f ? `${f.layer.id}|${f.id ?? ""}|${(f.properties as any)?.name ?? ""}` : "";
+      if (h.key === key) return;
+      if (h.layer) { try { m.setPaintProperty(h.layer, "text-color", h.original); } catch { /* style changed */ } }
+      h.layer = ""; h.key = key;
+      if (f) {
+        const cond = f.id != null ? ["==", ["id"], f.id] : ["==", ["get", "name"], (f.properties as any)?.name ?? ""];
+        const original = m.getPaintProperty(f.layer.id, "text-color");
+        const next = highlightPaint(original, cond, "#1a73e8");
+        if (next) { try { m.setPaintProperty(f.layer.id, "text-color", next); h.layer = f.layer.id; h.original = original; } catch { /* leave it */ } }
+      }
+      hoverCard(target);
+    };
+    const hoverCard = (t: HoverTarget | null) => {
+      const c = card.current;
+      clearTimeout(c.timer);
+      if (!t) {
+        c.timer = window.setTimeout(() => { if (!c.over) { c.popup?.remove(); c.popup = null; c.key = ""; } }, 250);
+        return;
+      }
+      const key = `${t.name}|${t.at.lat.toFixed(3)},${t.at.lng.toFixed(3)}`;
+      if (c.key === key && c.popup) return;
+      c.timer = window.setTimeout(() => {
+        c.popup?.remove();
+        c.key = key; c.over = false;
+        const el = document.createElement("div");
+        el.className = "place-hover";
+        el.innerHTML = `<div class="ph-body"><div class="ph-name">${esc(t.name)}${t.local ? ` <span>${esc(t.local)}</span>` : ""}</div>
+          <div class="ph-skel"><i></i><i></i><i></i></div></div>`;
+        el.addEventListener("mouseenter", () => { c.over = true; clearTimeout(c.timer); });
+        el.addEventListener("mouseleave", () => { c.over = false; hoverCard(null); });
+        c.popup = new maplibregl.Popup({ closeButton: false, closeOnClick: true, offset: 14, anchor: "bottom", maxWidth: "260px", className: "place-hover-popup" })
+          .setLngLat([t.at.lng, t.at.lat]).setDOMContent(el).addTo(m);
+        placeInfo(t.name, t.at, t.kind).then((info) => {
+          if (c.key !== key) return;
+          const sub = info?.description ? info.description.replace(/^./, (x) => x.toUpperCase()) : t.subtitle || "";
+          el.innerHTML = `${info?.image ? `<div class="ph-photo" style="background-image:url('${encodeURI(info.image)}')">
+              <div class="ph-cap"><b>${esc(t.name)}</b>${sub ? `<span>${esc(sub)}</span>` : ""}</div></div>`
+            : `<div class="ph-body"><div class="ph-name">${esc(t.name)}${t.local ? ` <span>${esc(t.local)}</span>` : ""}</div>${sub ? `<div class="ph-sub">${esc(sub)}</div>` : ""}</div>`}
+            <div class="ph-foot"><button type="button" class="ph-view">View details</button>
+              <button type="button" class="ph-dir" aria-label="Directions to ${esc(t.name)}" title="Directions"><i class="bi bi-sign-turn-right-fill"></i></button></div>`;
+          el.querySelector(".ph-view")?.addEventListener("click", () => { c.popup?.remove(); c.popup = null; c.key = ""; t.open(); });
+          el.querySelector(".ph-dir")?.addEventListener("click", () => { c.popup?.remove(); c.popup = null; c.key = ""; (t.route || t.open)(); });
+        });
+      }, 350);
     };
     // A name we draw ourselves: state / district / taluka / city-limit labels, village labels.
     const pickNameLabel = (pt: maplibregl.Point) => {
@@ -575,10 +652,32 @@ export function ExploreMap({ companies, places, selection, onSelect, me, fitKey,
       if (m.queryRenderedFeatures(e.point, { layers: ["amenities"] }).length) { setHover(null); setVillageHover(null); return; }
       // Like Google Maps: areas aren't highlighted under the pointer; a name you can click (state,
       // district, city, town, village...) turns the pointer into a hand.
-      const onName = !!pickPlaceLabel(e.point) || !!pickNameLabel(e.point);
-      m.getCanvas().style.cursor = onName ? "pointer" : "";
+      const label = pickPlaceLabel(e.point);
+      const named = label ? null : pickNameLabel(e.point);
+      m.getCanvas().style.cursor = label || named ? "pointer" : "";
+      if (label) {
+        setLabelHover(labelFeature.current, { ...label, open: () => adminLive.current.onPlaceLabel?.(label),
+          route: () => adminLive.current.onPlaceLabel?.({ ...label, route: true }) });
+      } else if (named && named.id != null) {
+        const p: any = named.properties || {};
+        const isVillage = named.layer.id === "village-label";
+        const at = { lat: e.lngLat.lat, lng: e.lngLat.lng };
+        setLabelHover(named, {
+          name: isVillage ? p.n : p.name, at, kind: isVillage ? "village" : ADMIN_KIND[p.level] || "",
+          subtitle: isVillage ? [p.sd && `${p.sd} sub-district`, p.d, p.s].filter(Boolean).join(", ") : "",
+          open: () => {
+            if (isVillage) {
+              village.current.popup?.remove();
+              selectVillage(m, Number(named.id));
+              village.current.popup = new maplibregl.Popup({ closeButton: true, maxWidth: "270px", className: "village-popup" })
+                .setLngLat([at.lng, at.lat]).setHTML(villageCardHtml(p)).addTo(m);
+            } else adminLive.current.onAreaClick?.(Number(named.id));
+          },
+        });
+      } else setLabelHover(null, null);
     });
-    m.getCanvas().addEventListener("mouseleave", () => { setHover(null); setVillageHover(null); m.getCanvas().style.cursor = ""; });
+    m.getCanvas().addEventListener("mouseleave", () => { setHover(null); setVillageHover(null); setLabelHover(null, null); m.getCanvas().style.cursor = ""; });
+    m.on("movestart", () => { setLabelHover(null, null); });
     m.on("moveend", () => { const c = m.getCenter(); setCenter({ lat: c.lat, lng: c.lng }); });
     const showStreetView = (ll: maplibregl.LngLat) => {
       const u = streetViewUrls({ lat: ll.lat, lng: ll.lng });
