@@ -21,5 +21,11 @@ class HealthTests(BaseTestCase):
         self.assertEqual((body["database"], body["reason"], body["error"]), ("unavailable", "quota", "OperationalError"))
         self.assertNotIn("neon.tech", r.content.decode())  # never the address or credentials
 
+    def test_auth_failure_is_not_read_as_quota(self):
+        for user in ("app_user", "limited_user"):
+            with mock.patch("django.db.backends.utils.CursorWrapper.execute",
+                            side_effect=OperationalError(f'password authentication failed for user "{user}"')):
+                self.assertEqual(self.client.get("/api/v1/health/").json()["reason"], "auth")
+
     def test_health_ok(self):
         self.assertEqual(self.client.get("/api/v1/health/").json(), {"status": "ok", "database": "ok"})
