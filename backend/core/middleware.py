@@ -1,3 +1,6 @@
+import logging
+
+
 class APISecurityHeadersMiddleware:
     """Hardening headers for API responses.
 
@@ -50,8 +53,18 @@ class HealthCheckMiddleware:
             try:
                 with connection.cursor() as cur:
                     cur.execute("SELECT 1")
-            except Exception:
-                return JsonResponse({"status": "error", "database": "unavailable"}, status=503)
+            except Exception as exc:
+                # Say why, without the database's address or credentials, so an outage can be
+                # told apart from a used-up free plan at a glance; full error in the server log.
+                logging.getLogger(__name__).exception("health check: database unavailable")
+                msg = str(exc).lower()
+                reason = ("quota" if "quota" in msg or "exceeded" in msg or "limit" in msg
+                          else "auth" if "password" in msg or "authentication" in msg
+                          else "timeout" if "timeout" in msg or "timed out" in msg
+                          else "unreachable" if "could not connect" in msg or "connection refused" in msg or "name or service" in msg
+                          else "error")
+                return JsonResponse({"status": "error", "database": "unavailable", "reason": reason,
+                                     "error": type(exc).__name__}, status=503)
             response = JsonResponse({"status": "ok", "database": "ok"})
             response["Cache-Control"] = "no-store"
             return response
